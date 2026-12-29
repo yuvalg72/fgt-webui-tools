@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "FG-Magic extension experiment (unpublished)",
+  "description": "Architecture proof of concept. Runs the FG-Magic core in the current tab after a click.",
+  "version": "0.0.0",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_title": "Open FG-Magic on this tab" },
+  "background": { "service_worker": "background.js" },
+  "incognito": "not_allowed",
+  "minimum_chrome_version": "120"
+}

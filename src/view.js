@@ -1,4 +1,4 @@
-import { parseOutput, scopeConflict } from './cli.js';
+import { parseOutput, scopeConflict, secretWord } from './cli.js';
 
 export function display(x) {
   if (x == null || x === '') return '—';
@@ -37,11 +37,12 @@ export function details(title, ...parts) {
 }
 export function badge(value) {
   const s = display(value);
-  const tone = /^(up|accept|enable|enabled|true|reachable|success|synchronized)$/i.test(s)
-    ? 'good'
-    : /^(down|deny|drop|failed|false|unreachable|error)$/i.test(s)
-      ? 'bad'
-      : 'dim';
+  const tone =
+    /^(up|accept|enabled?|true|reachable|success|synchronized|alive|established|full)$/i.test(s)
+      ? 'good'
+      : /^(down|deny|drop|failed|false|unreachable|error|dead|idle)$/i.test(s)
+        ? 'bad'
+        : 'dim';
   return el('span', 'badge ' + tone, s);
 }
 export const facts = (items) =>
@@ -81,6 +82,7 @@ export function grid(
     limit = 40,
     search = true,
     cellText = (r, k) => display(r[k]),
+    reportText = cellText,
   } = {},
 ) {
   if (!rows.length) return el('p', 'empty', 'No records returned.');
@@ -88,6 +90,9 @@ export function grid(
   rows.forEach((row) => Object.keys(row).forEach((k) => keys.add(k)));
   const defaults = columns || [...keys];
   const all = [...new Set([...defaults, ...keys])];
+  // Optional columns show whatever the API returned. Never print a field named like a secret.
+  const secret = (k) => secretWord.test(k);
+  const plainText = (row, k, read) => (secret(k) ? '[hidden]' : read(row, k));
   const box = el('div', 'grid'),
     tools = el('div', 'gridtools'),
     body = el('div', 'scroll'),
@@ -100,13 +105,25 @@ export function grid(
     asc = true;
   const name = (k) => (Object.hasOwn(labels, k) ? labels[k] : k);
   const collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  const draw = () => {
+  const visible = () => {
     const q = input.value.trim().toLowerCase();
     const filtered = q
-      ? rows.filter((row) => active.some((k) => cellText(row, k).toLowerCase().includes(q)))
+      ? rows.filter((row) => active.some((k) => plainText(row, k, cellText).toLowerCase().includes(q)))
       : rows.slice();
     if (sort)
-      filtered.sort((a, b) => collate.compare(cellText(a, sort), cellText(b, sort)) * (asc ? 1 : -1));
+      filtered.sort(
+        (a, b) =>
+          collate.compare(plainText(a, sort, cellText), plainText(b, sort, cellText)) * (asc ? 1 : -1),
+      );
+    return filtered;
+  };
+  // Every row that passes the current filter, not just the page on screen.
+  box.table = () => ({
+    columns: active.map(name),
+    rows: visible().map((row) => active.map((k) => plainText(row, k, reportText))),
+  });
+  const draw = () => {
+    const filtered = visible();
     const tr = el('tr');
     for (const k of active) {
       const b = button(
@@ -126,7 +143,7 @@ export function grid(
     for (const row of filtered.slice(offset, offset + limit)) {
       const line = el('tr');
       for (const k of active) {
-        const value = Object.hasOwn(row, k) ? row[k] : undefined;
+        const value = secret(k) ? '[hidden]' : Object.hasOwn(row, k) ? row[k] : undefined;
         const out = Object.hasOwn(render, k) ? render[k](value, row) : display(value);
         line.append(el('td', '', out ?? '—'));
       }
@@ -230,7 +247,8 @@ function showResult(ctx, cmd, body, r) {
   return !denied;
 }
 
-export function commandList(ctx, list, signal) {
+// With fold, only the last command is the answer. The steps before it stay available below it.
+export function commandList(ctx, list, signal, fold = false) {
   const out = el('div', 'commands');
   const commands = [...new Set(list.filter(Boolean))];
   if (!commands.length) {
@@ -240,18 +258,23 @@ export function commandList(ctx, list, signal) {
   const progress = el('p', 'hint');
   progress.setAttribute('role', 'status');
   out.append(progress);
-  const items = commands.map((cmd) => {
+  const steps = fold && details('Steps');
+  const items = commands.map((cmd, i) => {
     const status = el('span', 'badge dim', 'Queued');
     const body = el('div', 'result');
-    out.append(el('div', 'cmd', el('code', '', cmd), status), body);
+    (steps && i < commands.length - 1 ? steps : out).append(
+      el('div', 'cmd', el('code', '', cmd), status),
+      body,
+    );
     return { cmd, status, body };
   });
+  if (steps) out.append(steps);
   const canceled = () => ctx.signal.aborted || signal?.aborted;
   async function collect() {
     let completed = 0;
     for (const [i, { cmd, status, body }] of items.entries()) {
       if (canceled()) return;
-      progress.textContent = 'Reading diagnostics · ' + (i + 1) + ' of ' + items.length;
+      progress.textContent = 'Reading · ' + (i + 1) + ' of ' + items.length;
       status.textContent = 'Reading…';
       try {
         const r = await ctx.cli.run(cmd, signal);
@@ -260,17 +283,22 @@ export function commandList(ctx, list, signal) {
         status.textContent = ok ? 'Received' : 'Rejected';
         status.className = ok ? 'badge good' : 'badge bad';
         if (ok) completed++;
+        else if (steps) throw Error('A step was rejected. The search stopped.');
       } catch (e) {
-        if (canceled()) return;
-        status.textContent = 'Unavailable';
+        if (canceled()) {
+          status.textContent = progress.textContent = 'Stopped';
+          return;
+        }
+        if (status.textContent !== 'Rejected') status.textContent = 'Unavailable';
         status.className = 'badge bad';
         body.append(note(e.message, 'error'));
+        if (steps) steps.open = true;
         // A lost transport or unverified prompt ends this batch. Never replay a command.
         for (const item of items.slice(i + 1)) item.status.textContent = 'Skipped';
         break;
       }
     }
-    progress.textContent = 'Automatic diagnostics · ' + completed + ' of ' + items.length + ' received';
+    progress.textContent = completed + ' of ' + items.length + ' received';
   }
   collect();
   return out;

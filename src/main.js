@@ -3,7 +3,9 @@ import { guiCandidate, fortiGateStatus } from './launch.js';
 import { ConsoleQueue, vdomMode } from './cli.js';
 import { el, button, field, note, details } from './view.js';
 import { system, arp, local, ntp, firewall } from './modules.js';
+import { tools } from './tools.js';
 import { vpn } from './vpn.js';
+import { openReport } from './report.js';
 
 // Keep the original singleton key so an older open panel cannot start a second CLI session.
 const id = 'fg-magic-tools-v030';
@@ -23,9 +25,10 @@ async function boot() {
   const cancel = () => controller.abort();
   document[pending] = true;
   window.addEventListener('pagehide', cancel, { once: true });
-  let status;
+  let status, theme;
   try {
     status = await client({ scope, signal: controller.signal, timeout: 6000 }).request(STATUS);
+    theme = await unpack();
   } catch {
     return;
   } finally {
@@ -40,18 +43,32 @@ async function boot() {
     document.getElementById(id)
   )
     return;
-  mount(scope, status);
+  mount(scope, status, theme);
 }
 
-function mount(currentScope, initialStatus) {
+// The build packs the stylesheet to keep the bookmark short. This unpacks text and runs no code.
+async function unpack() {
+  try {
+    const bytes = Uint8Array.from(atob(FGM_THEME), (c) => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+    return await new Response(stream).text();
+  } catch {
+    return '';
+  }
+}
+
+function mount(currentScope, initialStatus, theme) {
   const host = document.createElement('div');
   host.id = id;
   const root = host.attachShadow({ mode: 'open' });
-  if ('adoptedStyleSheets' in root && 'replaceSync' in CSSStyleSheet.prototype) {
+  try {
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync(FGM_THEME);
+    sheet.replaceSync(theme);
     root.adoptedStyleSheets = [sheet];
-  } else root.append(el('style', '', FGM_THEME));
+  } catch {
+    // Older engines lack this, and Firefox before 153 refuses it from an extension.
+    root.append(el('style', '', theme));
+  }
 
   const pages = [
     [
@@ -59,6 +76,12 @@ function mount(currentScope, initialStatus) {
       system,
       'Device status and system settings',
       'M3 4h18v13H3zM8 21h8m-4-4v4M6 9h5M6 12h8',
+    ],
+    [
+      'CLI tools',
+      tools,
+      'Read-only answers that otherwise need typed commands',
+      'M3 4h18v16H3zM7 9l3 3-3 3M13 15h4',
     ],
     [
       'ARP info',
@@ -140,6 +163,9 @@ function mount(currentScope, initialStatus) {
   reopen.hidden = true;
   const refresh = button('Refresh', () => show(index), 'refresh');
   refresh.prepend(icon('M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 14-1l1 2M4 14l1 2a8 8 0 0 0 14-1'));
+  const report = button('Report', saveReport, 'refresh');
+  report.title = 'Preview a sanitized copy of this view';
+  report.prepend(icon('M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7'));
   const apply = button('Apply', setScope);
   const bar = el(
     'div',
@@ -194,7 +220,7 @@ function mount(currentScope, initialStatus) {
     'div',
     'work',
     bar,
-    el('div', 'context', actions, refresh),
+    el('div', 'context', actions, el('div', 'row', report, refresh)),
     el('div', 'heading', heading, desc),
     pending,
     banner,
@@ -226,6 +252,7 @@ function mount(currentScope, initialStatus) {
     disposed = true;
     ctx?.controller.abort();
     window.removeEventListener('pagehide', unload);
+    window.removeEventListener('beforeunload', warn);
     host.remove();
     if (!force && previous?.isConnected) previous.focus({ preventScroll: true });
   }
@@ -254,8 +281,26 @@ function mount(currentScope, initialStatus) {
     vdom.setCustomValidity('');
     syncField();
   };
+  // Leaving between Down and Up would strand a selector, so let the browser ask first.
+  const warn = (e) => e.preventDefault();
   function setBusy(busy) {
-    for (const n of [...buttons, close, minimize, vdom, apply, refresh]) n.disabled = busy;
+    window[busy ? 'addEventListener' : 'removeEventListener']('beforeunload', warn);
+    for (const n of [...buttons, close, minimize, vdom, apply, refresh, report]) n.disabled = busy;
+  }
+  function saveReport() {
+    if (disposed || ctx?.busy || root.querySelector('dialog[open]')) return;
+    openReport(root, main, {
+      title: pages[index][0],
+      version: FGM_VERSION,
+      firmware: [ctx.info?.version, ctx.info?.build && 'build ' + ctx.info.build]
+        .filter(Boolean)
+        .join(' '),
+      identifiers: [
+        ['device', ctx.info?.results?.hostname],
+        ['vdom', ctx.scope === 'root' ? '' : ctx.scope],
+      ],
+      checks: [...records],
+    });
   }
   function reportAction(msg, tone) {
     banner.replaceChildren(note(msg, tone));
@@ -270,7 +315,7 @@ function mount(currentScope, initialStatus) {
     const controller = new AbortController(),
       signal = controller.signal;
     records = new Map();
-    const report = (key, value) => {
+    const track = (key, value) => {
       if (!signal.aborted) {
         records.set(key, value);
         updateChecks();
@@ -282,17 +327,17 @@ function mount(currentScope, initialStatus) {
     desc.textContent = pages[i][2];
     banner.replaceChildren();
     buttons.forEach((b, j) => b.setAttribute('aria-current', j === i ? 'page' : 'false'));
-    report('Transport', location.protocol === 'https:' ? 'HTTPS' : 'HTTP · operations and CLI locked');
-    report('CLI', 'No commands for this view');
+    track('Transport', location.protocol === 'https:' ? 'HTTPS' : 'HTTP · operations and CLI locked');
+    track('CLI', 'No commands for this view');
     const slot = el('div', 'pageview', el('p', 'muted', 'Reading device status…'));
     main.replaceChildren(slot);
     main.scrollTop = 0;
     device.textContent = 'Checking status…';
     vlabel.textContent = 'FG-Magic';
-    const statusClient = client({ scope, signal, report, timeout: 6000 });
+    const statusClient = client({ scope, signal, report: track, timeout: 6000 });
     try {
       const status = verified ?? (await statusClient.request(STATUS));
-      if (verified) report(STATUS, 'FortiGate verified');
+      if (verified) track(STATUS, 'FortiGate verified');
       if (signal.aborted) return;
       if (!object(status.results)) throw Error('Unexpected system status format.');
       context.info = status;
@@ -305,13 +350,13 @@ function mount(currentScope, initialStatus) {
       device.textContent =
         [status.version, status.build ? 'build ' + status.build : ''].filter(Boolean).join(' · ') ||
         'Version unavailable';
-      report(
+      track(
         'Compatibility',
         supported(status.version)
           ? 'Target release family · verify on device'
           : 'Unrecognized release · viewing only',
       );
-      if (!status.results.hostname) report('Prompt', 'Host missing · detect from CLI');
+      if (!status.results.hostname) track('Prompt', 'Host missing · detect from CLI');
       if (!supported(status.version))
         banner.replaceChildren(
           note('Unrecognized firmware. Operations are disabled. Verify results in the native GUI.'),
@@ -324,8 +369,8 @@ function mount(currentScope, initialStatus) {
         banner.replaceChildren(note('System status unavailable. Viewing only. ' + e.message));
     }
     if (signal.aborted) return;
-    context.api = client({ scope: context.scope, signal, report });
-    report('REST VDOM', context.scope || 'Session default · not confirmed');
+    context.api = client({ scope: context.scope, signal, report: track });
+    track('REST VDOM', context.scope || 'Session default · not confirmed');
     // Reuse mode information from the automatic System checks only for this device.
     const result = context.info?.results;
     const identity = context.info?.serial || result?.hostname;
@@ -342,7 +387,7 @@ function mount(currentScope, initialStatus) {
       hostname: context.info?.results?.hostname || '',
       scope: context.scope,
       signal,
-      state: (s) => report('CLI', s),
+      state: (s) => track('CLI', s),
     });
     slot.replaceChildren();
 

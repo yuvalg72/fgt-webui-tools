@@ -1,6 +1,6 @@
 # Contributing to FG-Magic
 
-For a defect or proposal, start with [Support](SUPPORT.md). For sensitive findings, follow the [security policy](SECURITY.md). Contributions to this fork target `yuvalg72/fgt-webui-tools` on `main`.
+For a defect or proposal, start with [Support](SUPPORT.md). The [product vision](docs/vision.md#does-a-feature-belong-here) has four questions every feature must pass. For sensitive findings, follow the [security policy](SECURITY.md). Contributions to this fork target `yuvalg72/fgt-webui-tools` on `main`.
 
 ## Build and test locally
 
@@ -16,7 +16,7 @@ npm run test:legacy
 sha256sum --check SHA256SUMS
 ```
 
-Set `CHROMIUM_PATH` to use a local Chromium executable. The browser fixtures intercept network calls and replace the WebSocket. They require no firewall credentials. The separate legacy suite reproduces known failures of the original version. See [test coverage](docs/verification.md).
+Set `CHROMIUM_PATH` to use a local Chromium executable. `python3 tests/browser.py --group` runs one part: `launch`, `views`, `scope` or `actions`. The parts can run at the same time. The browser fixtures intercept network calls and replace the WebSocket. They require no firewall credentials. The separate legacy suite reproduces known failures of the original version. See [test coverage](docs/verification.md).
 
 To repeat the same scenarios in Firefox after building, run these commands.
 
@@ -31,10 +31,22 @@ python3 tests/browser.py --browser firefox
 | --- | --- |
 | [src/launch.js](src/launch.js) and [src/main.js](src/main.js) | Page identification, panel lifecycle and navigation |
 | [src/api.js](src/api.js) and [src/cli.js](src/cli.js) | REST requests, scope validation and the CLI queue |
+| [src/catalog.js](src/catalog.js) and [src/tools.js](src/tools.js) | The CLI tool list, its allowlist and its page |
 | [src/modules.js](src/modules.js) and [src/vpn.js](src/vpn.js) | Diagnostic views, tunnel identity and guarded actions |
+| [src/report.js](src/report.js) | Sanitized report |
 | [src/view.js](src/view.js) and [src/ui.css](src/ui.css) | Shared controls, tables and presentation |
 | [build.mjs](build.mjs) | Bundle the readable script and single-line bookmarklet and write checksums |
+| [poc/extension](poc/extension) | Extension experiment. Not a supported way to run FG-Magic |
 | [tests](tests) | Unit tests, browser scenarios and original behavior |
+
+## Add a CLI tool
+
+1. Add one line to [src/catalog.js](src/catalog.js). Use a command that only reads and ends by itself. Mark a device-wide command with `!`.
+2. Add the same row to the [CLI tools guide](docs/cli-tools.md). A test compares the two.
+3. Say in the pull request where the syntax comes from and which device you tried it on, if any.
+4. Add a table parser only with a synthetic copy of real output.
+
+The build stops if the bookmark exceeds 65,536 characters, the most Firefox can save.
 
 ## Submit a change
 

@@ -15,11 +15,13 @@ body:
       options:
         - Installation or launch
         - System info
+        - CLI tools
         - ARP info
         - Local-in policy
         - NTP info
         - Firewall policy
         - IPsec tunnels
+        - Report
         - CLI or VDOM context
         - Other
     validations:

@@ -19,13 +19,21 @@ Replace the bookmark URL, reload the management tab and launch again. An existin
 
 Open **Connection checks**. REST and the WebSocket CLI can fail independently. Compare the affected view with the built-in GUI using the same account and scope. A role can allow some reads and deny others.
 
-CLI commands run sequentially. A rejected command can leave later checks available. A lost connection ends the batch. A command has a 16-second timeout and the buffer limit is two million characters. The CMDB client requests up to 50 pages of 500 rows and checks for repeated pages or changed revisions. Silent truncation by a monitor may be undetectable.
+CLI commands run sequentially. A rejected command can leave later checks available. A lost connection ends the batch. A command has a 16-second timeout, or 90 seconds for Ping and Traceroute, and the buffer limit is two million characters. The CMDB client requests up to 50 pages of 500 rows and checks for repeated pages or changed revisions. Silent truncation by a monitor may be undetectable.
 
 ## The CLI and REST contexts differ
 
 The REST selector does not switch the CLI's VDOM. With the default `root` selection, a bare prompt is accepted without warning when VDOMs are disabled or the mode is unknown. Silence alone does not prove the CLI context.
 
 A conflicting explicit domain, a missing non-root selection in the prompt, or a missing domain in multi-VDOM or split mode can stop named tunnel diagnostics. Verify the context on the device. See [working across VDOMs](diagnostics.md#working-across-vdoms).
+
+## A CLI tool is rejected or unavailable
+
+- **Rejected** means the FortiGate refused the command. The model or release may not have it, or your profile may not allow `diagnose` commands. See [permissions](cli-tools.md#permissions).
+- **Unavailable** with a VDOM message means the prompt did not confirm the selected VDOM. FG-Magic cannot switch the console to another VDOM yet.
+- **Sessions were not listed** means the FortiGate did not confirm the address filter. The tool stops instead of printing every session.
+- **Stopped** means another tool started before this one finished.
+- An empty table with text in **Original output** means the format was not recognized. The text is complete.
 
 ## A reset is unavailable or unverified
 

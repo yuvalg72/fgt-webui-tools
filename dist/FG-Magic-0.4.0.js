@@ -1,4 +1,4 @@
-/* FG-Magic 0.3.5 | Fork by yuvalg72 | Based on fwsec/FortiGate WebUI Tools by Danny Jung and contributors | GNU GPLv3 | see LICENSE */
+/* FG-Magic 0.4.0 | Fork by yuvalg72 | Based on fwsec/FortiGate WebUI Tools by Danny Jung and contributors | GNU GPLv3, no warranty | see LICENSE */
 (() => {
   // src/api.js
   var STATUS = "monitor/system/status";
@@ -6,8 +6,9 @@
   var object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   var supported = (v) => /^v?7\.(2|4|6)\.\d+\b/.test(v);
   var scopeOK = (v) => typeof v === "string" && /^[\p{L}\p{N}_. -]{1,79}$/u.test(v) && v === v.trim() && v.toLowerCase() !== "global";
-  function readCookie(raw) {
-    const matches = raw.split(";").map((p) => p.trim()).filter((p) => /^ccsrftoken[\w-]*=/.test(p));
+  function readCookie(raw, port = "") {
+    let matches = raw.split(";").map((p) => p.trim()).filter((p) => /^ccsrf_?token[\w-]*=/.test(p));
+    if (matches.length > 1) matches = matches.filter((p) => p.split("=")[0].split("_").includes(port));
     if (matches.length !== 1) throw Error("CSRF cookie unavailable or ambiguous. Operation stopped.");
     let t = matches[0].slice(matches[0].indexOf("=") + 1);
     try {
@@ -49,7 +50,7 @@
         if (writing) {
           options.method = "POST";
           options.headers["Content-Type"] = "application/json;charset=UTF-8";
-          options.headers["X-Csrftoken"] = readCookie(document.cookie);
+          options.headers["X-Csrftoken"] = readCookie(document.cookie, location.port || "443");
           options.body = JSON.stringify(payload);
         }
         const r = await fetch(u, options);
@@ -74,7 +75,7 @@
         report(path, phase);
         return data;
       } catch (e) {
-        const message = controller.signal.aborted ? "Request canceled or timed out." : e instanceof TypeError ? "Network error or login redirect." : e.message;
+        const message = controller.signal.aborted ? writing ? "No answer. The device may have applied this change." : "Request canceled or timed out." : e instanceof TypeError ? "Network error or login redirect." : e.message;
         report(path, message);
         throw Error(path + " \xB7 " + message);
       } finally {
@@ -119,7 +120,7 @@
           }
           seen.add(identity);
         }
-        rows.push(...page);
+        for (const row of page) rows.push(row);
         const total = Number(d.matched_count ?? d.total ?? d.total_count);
         const next = Number(d.next_idx);
         const more = [true, 1, "true", "1"].includes(d.limit_reached) || total > rows.length || paged && d.limit_reached == null && !Number.isFinite(total) && page.length === 500;
@@ -169,6 +170,128 @@
     return !/^Forti/i.test(model) && typeof serial === "string" && /^FG[A-Z0-9]{8,}$/i.test(serial);
   }
 
+  // src/catalog.js
+  var octet = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+  var kinds = {
+    ip: ["IPv4 address", "".concat(octet, "(?:\\.").concat(octet, "){3}")],
+    host: ["IPv4 address or host name", "[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}"],
+    name: ["Interface or tunnel name", "[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,34}"],
+    port: ["Destination port", "[1-9]\\d{0,4}"]
+  };
+  var catalog = {
+    Performance: [
+      ["CPU, memory and uptime", "!get system performance status"],
+      ["Busiest processes", "!diagnose sys top 1 30 1", "One sample of 30 processes"],
+      ["Conserve mode", "!diagnose hardware sysinfo conserve", "State and memory thresholds"],
+      ["Memory breakdown", "!diagnose hardware sysinfo memory"],
+      ["Crash log", "!diagnose debug crashlog read", "Process crashes and conserve events"],
+      ["Temperature, fans and power", "!execute sensor list", "Hardware models only"],
+      ["Firmware partitions", "!diagnose sys flash list"],
+      ["Engine and signature versions", "!diagnose autoupdate versions"],
+      ["FortiGuard servers", "!diagnose debug rating", "Round trip and lost requests"]
+    ],
+    Sessions: [
+      ["Find sessions", "", "NAT, policy, traffic and SD-WAN rule for each match"],
+      ["Session table statistics", "!diagnose sys session stat", "Clashes, drops and memory tension"],
+      ["IP pool use", "diagnose firewall ippool-all stats"],
+      ["Traffic shapers", "diagnose firewall shaper traffic-shaper list", "Current rate and drops"],
+      ["Per-IP shapers", "diagnose firewall shaper per-ip-shaper list"],
+      ["Resolved FQDN objects", "diagnose firewall fqdn list-all"]
+    ],
+    Routing: [
+      ["Which route is used?", "get router info routing-table details {ip}"],
+      ["All candidate routes", "get router info routing-table database", "Includes inactive routes"],
+      ["Policy routes", "diagnose firewall proute list", "Includes routes made by SD-WAN and ISDB"],
+      ["Kernel routes", "get router info kernel", "What the kernel forwards with"],
+      ["BGP summary", "get router info bgp summary"],
+      ["BGP neighbor detail", "get router info bgp neighbors {ip}"],
+      ["BGP routes sent", "get router info bgp neighbors {ip} advertised-routes"],
+      [
+        "BGP routes received",
+        "get router info bgp neighbors {ip} received-routes",
+        "Needs soft-reconfiguration on the neighbor"
+      ],
+      ["OSPF neighbors", "get router info ospf neighbor"],
+      ["OSPF interfaces", "get router info ospf interface"],
+      ["OSPF database", "get router info ospf database brief"]
+    ],
+    "SD-WAN": [
+      ["Link health", "diagnose sys sdwan health-check status", "Loss, latency, jitter and SLA map"],
+      ["Members", "diagnose sys sdwan member"],
+      ["Why a rule picks a link", "diagnose sys sdwan service4", "Member order for each rule"],
+      ["SLA history", "diagnose sys sdwan intf-sla-log {name}"]
+    ],
+    VPN: [
+      ["Tunnel summary", "get vpn ipsec tunnel summary", "Selectors, packets and errors"],
+      ["IKE gateway", "diagnose vpn ike gateway list name {name}", "Keys are hidden"],
+      ["Phase 2 SA and offload", "diagnose vpn tunnel list name {name}", "Keys are hidden"],
+      ["Crypto engine use", "!diagnose vpn ipsec status", "Hardware or software for each cipher"]
+    ],
+    Interfaces: [
+      ["Port errors and drops", "!diagnose hardware deviceinfo nic {name}"],
+      ["Kernel interface state", "!diagnose netlink interface list {name}"],
+      ["LACP partner state", "!diagnose netlink aggregate name {name}"],
+      ["Optical levels", "!get system interface transceiver"],
+      ["LLDP neighbors", "!diagnose lldprx neighbor summary"]
+    ],
+    HA: [
+      ["Cluster status", "!get system ha status", "Includes why this unit is primary"],
+      ["Compare checksums", "!diagnose sys ha checksum cluster"],
+      ["Event history", "!diagnose sys ha history read"],
+      ["Heartbeat and priority", "!diagnose sys ha dump-by vcluster"]
+    ],
+    Reachability: [
+      ["Ping", "execute ping {host}", "Sends five packets from this FortiGate"],
+      ["Traceroute", "execute traceroute {host}", "Sends probes. Can take 90 seconds"],
+      ["DNS servers", "!diagnose test application dnsproxy 3", "Configured servers and latency"]
+    ]
+  };
+  var listSessions = "diagnose sys session list";
+  var showFilter = "diagnose sys session filter";
+  var sessionSteps = ["clear", "src {ip}", "dst {ip}", "dport {port}"].map((s) => showFilter + " " + s);
+  var templates = [
+    ...Object.values(catalog).flat().map(([, command]) => command).filter(Boolean),
+    ...sessionSteps,
+    "diagnose sys sdwan service",
+    showFilter,
+    listSessions
+  ].map((template) => {
+    const wide = template[0] === "!";
+    const command = wide ? template.slice(1) : template;
+    const pattern = command.replace(/\{(\w+)\}/g, (_, kind) => kinds[kind][1]);
+    return {
+      pattern: RegExp("^" + pattern + "$"),
+      scoped: !wide && /\{|session (?:list|filter)/.test(command)
+    };
+  });
+  var findTool = (command) => templates.find((t) => t.pattern.test(command));
+  var inputKind = (command) => /\{(\w+)\}/.exec(command)?.[1];
+  var inputLabel = (kind) => kinds[kind][0];
+  var validInput = (kind, value) => RegExp("^" + kinds[kind][1] + "$").test(value);
+  function toolCommand(template, value, version) {
+    const kind = inputKind(template);
+    if (kind && !validInput(kind, value)) return "";
+    const [, major, minor, patch] = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version) || [];
+    const command = template.replace(/^!/, "").replace(/\{\w+\}/, () => value);
+    return major * 1e6 + minor * 1e3 + +patch < 7004004 ? command.replace(/service4$/, "service") : command;
+  }
+  function sessionCommands({ src, dst, port }) {
+    if (!src && !dst) return [];
+    const values = [
+      ["src", "ip", src],
+      ["dst", "ip", dst],
+      ["dport", "port", port]
+    ].filter((x) => x[2]);
+    if (values.some(([, kind, value]) => !validInput(kind, value)) || port > 65535) return [];
+    return [
+      showFilter + " clear",
+      ...values.map(([key, , value]) => "".concat(showFilter, " ").concat(key, " ").concat(value)),
+      showFilter,
+      listSessions
+    ];
+  }
+  var filterActive = (body) => /^\s*(?:source|dest) ip\s*:\s*\d/im.test(body);
+
   // src/cli.js
   var commands = {
     system: ["get system status", "get system global", "get system settings"],
@@ -189,6 +312,7 @@
     return named[i] + " " + (name.includes(" ") ? '"' + name + '"' : name);
   }
   function isNamed(cmd) {
+    if (findTool(cmd)?.scoped) return true;
     return named.some(
       (p, i) => cmd.startsWith(p + " ") && vpnCommand(i, cmd.slice(p.length + 1).replace(/^"|"$/g, "")) === cmd
     );
@@ -196,12 +320,19 @@
   function clean(s) {
     return s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r\n?/g, "\n").replace(/[\x01-\x08\x0B-\x1F\x7F]/g, "");
   }
+  var secretWord = /\b(?:psksecret\w*|presharedkey|pass(?:word|wd|phrase|code)\w*|private[-_ ]?key|secret|(?:auth|priv)-?(?:pwd|passwd|password)|community|token|api[-_]?key|(?:enc|auth)key|key|sk_[a-z]+|skeyid\w*)\b/i;
+  var keyMaterial = /^(\s*(?:enc|dec|auth|ah|esp)\s*[:=]\s*[\w-]+)\s+\S.*$/i;
+  var longHex = /\b(?:0x)?[\da-f]{32,}\b/gi;
   function redact(s) {
-    return s.split("\n").map(
-      (line) => /\b(?:psksecret\w*|password\w*|passwd|private[-_ ]?key|secret|authpwd|privpwd|key|sk_[a-z]+)\b/i.test(
-        line
-      ) || /\bENC\s+\S+/.test(line) ? "[sensitive line hidden]" : line
-    ).join("\n");
+    let block = false;
+    return s.split("\n").map((line2) => {
+      const inside = block;
+      if (/-----BEGIN [A-Z ]+-----/.test(line2)) block = true;
+      if (/-----END [A-Z ]+-----/.test(line2)) block = false;
+      if (inside || block || secretWord.test(line2) || /\bENC\s+\S+/.test(line2))
+        return "[sensitive line hidden]";
+      return line2.replace(keyMaterial, "$1  [key hidden]").replace(longHex, "[key hidden]");
+    }).join("\n");
   }
   function prompt(s, hostname) {
     const m = /(?:^|[\n\0])([^\s\0#\$()]{1,128})(?:\s+\(([^()\n]{1,100})\))?[ \t]*[#$][ \t\0\n]*$/.exec(
@@ -239,7 +370,7 @@
       signal?.addEventListener("abort", () => this.dispose(), { once: true });
     }
     run(command, signal) {
-      if (!allowed.has(command) && !isNamed(command))
+      if (!allowed.has(command) && !isNamed(command) && !findTool(command))
         return Promise.reject(Error("Command is not on the diagnostic list."));
       const task = this.tail.then(() => this.exchange(command, signal));
       this.tail = task.catch(() => {
@@ -255,6 +386,7 @@
       const s = this.socket;
       this.socket = null;
       this.hint = null;
+      this.filtered = false;
       if (s && s.readyState < 2) s.close();
     }
     async exchange(cmd, signal) {
@@ -270,6 +402,7 @@
           if (this.socket === ws2) {
             this.hint = null;
             this.socket = null;
+            this.filtered = false;
             this.state("Disconnected");
           }
         });
@@ -296,9 +429,11 @@
           if (done || sent) return;
           const context = this.hint?.domain;
           if (isNamed(cmd) && (!this.scope || scopeConflict(this.scope, context, this.vdom.mode)))
-            return finish("CLI context does not confirm this VDOM. Tunnel diagnostics stopped.");
+            return finish("CLI context does not confirm this VDOM. Scoped diagnostics stopped.");
           if (isNamed(cmd) && !this.hint)
-            return finish("CLI prompt was not confirmed. Tunnel diagnostics stopped.");
+            return finish("CLI prompt was not confirmed. Scoped diagnostics stopped.");
+          if (cmd === listSessions && !this.filtered)
+            return finish("The session filter was not confirmed. Sessions were not listed.");
           text = "";
           sent = true;
           try {
@@ -319,9 +454,11 @@
           text += typeof data === "string" ? data : decoder.decode(data, { stream: true });
           if (text.length > 2e6)
             return finish("Output exceeded the two-million-character limit. Use the native console.");
+          if (!prompt(clean(text.slice(-1024)), this.hostname)) return;
           const t = clean(text);
           const tail = prompt(t, this.hostname);
           if (!tail) return;
+          if (tail.domain && this.hint?.domain && tail.domain !== this.hint.domain) return;
           this.hint = tail;
           if (!sent) {
             send();
@@ -331,6 +468,7 @@
           if (!body) return;
           if (body.startsWith(cmd)) body = body.slice(cmd.length).trim();
           if (!body) body = "Command completed without output.";
+          if (cmd.startsWith(showFilter)) this.filtered = cmd === showFilter && filterActive(body);
           if (cmd === "get system status" || cmd === "get system global") {
             const mode = /^[ \t]*(?:Virtual domain configuration|vdom-mode)[ \t]*:[ \t]*(\S+)/im.exec(
               body
@@ -350,7 +488,8 @@
         };
         const timer = setTimeout(
           () => finish("CLI timeout. The prompt or transport may differ."),
-          this.timeout
+          // Probes wait for each unanswered hop.
+          cmd.startsWith("execute ") ? Math.max(this.timeout, 9e4) : this.timeout
         );
         this.cancel = () => finish("CLI canceled");
         signal?.addEventListener("abort", this.cancel, { once: true });
@@ -370,24 +509,90 @@
     64: "NOARP",
     128: "PERMANENT"
   };
+  var pairs = (line2) => Object.fromEntries([...line2.matchAll(/([\w-]+)=(\S+)/g)].map((m) => [m[1], m[2]]));
+  function parseSessions(body) {
+    return body.split(/^(?=session info:)/m).filter((block) => block.startsWith("session info:")).map((block) => {
+      const all = pairs(block), [, from, to, nat] = /dir=org \S+ (\S+?)->([^\s(]+)(?:\(([^)]*)\))?/.exec(block) || [], [, sent] = /org=(\d+)/.exec(block) || [], [, received] = /reply=(\d+)/.exec(block) || [];
+      return {
+        Protocol: { 1: "ICMP", 6: "TCP", 17: "UDP" }[all.proto] || all.proto,
+        Source: from,
+        Destination: to,
+        "Translated to": /^0\.0\.0\.0:0$/.test(nat) ? "" : nat,
+        Policy: all.policy_id,
+        "SD-WAN rule": all.sdwan_service_id,
+        "Bytes sent": sent,
+        "Bytes received": received,
+        "Age (s)": all.duration,
+        "Expires (s)": all.expire
+      };
+    });
+  }
+  var tables = [
+    [
+      /^get router info bgp summary$/,
+      /^(\d+(?:\.\d+){3})\s+\d\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\S+)\s+(\S+)$/,
+      ["Neighbor", "Remote AS", "Messages in", "Messages out", "Up / down for", "State / prefixes"]
+    ],
+    [
+      /^diagnose sys top /,
+      /^(\S+)\s+(\d+)\s+([A-Z](?:\s+[<N])?)\s+([\d.]+)\s+([\d.]+)(?:\s+(\d+))?$/,
+      ["Process", "PID", "State", "CPU %", "Memory %", "Core"]
+    ],
+    [
+      /^get vpn ipsec tunnel summary$/,
+      /^'(.+)' (\S+)\s+selectors\(total,up\): (\d+)\/(\d+)\s+rx\(pkt,err\): (\d+)\/(\d+)\s+tx\(pkt,err\): (\d+)\/(\d+)$/,
+      [
+        "Tunnel",
+        "Peer",
+        "Selectors",
+        "Selectors up",
+        "Packets in",
+        "Errors in",
+        "Packets out",
+        "Errors out"
+      ]
+    ]
+  ];
   function parseOutput(cmd, body) {
+    if (cmd === listSessions) return parseSessions(body);
+    const table = tables.find(([name]) => name.test(cmd));
     const rows = [];
+    let check;
     for (const raw of body.split("\n")) {
-      const line = raw.trim();
-      if (commands.system.includes(cmd)) {
-        const i = line.indexOf(":");
-        if (i > 0) rows.push({ Property: line.slice(0, i).trim(), Value: line.slice(i + 1).trim() });
+      const line2 = raw.trim();
+      if (table) {
+        const m = table[1].exec(line2);
+        if (m) rows.push(Object.fromEntries(table[2].map((key, i) => [key, m[i + 1]])));
+      } else if (cmd === "diagnose sys sdwan health-check status") {
+        check = /^Health Check\((.+)\):/.exec(line2)?.[1] ?? check;
+        const [, member] = /^Seq\((.+?)\): state\(/.exec(line2) || [];
+        const value = Object.fromEntries(
+          [...line2.matchAll(/([\w-]+)\(([^()]*)\)/g)].map((m) => [m[1], m[2]])
+        );
+        if (member)
+          rows.push({
+            "Health check": check,
+            Member: member,
+            State: value.state,
+            Loss: value["packet-loss"],
+            "Latency (ms)": value.latency,
+            "Jitter (ms)": value.jitter,
+            "SLA map": /sla_map=(\S+)/.exec(line2)?.[1]
+          });
+      } else if (commands.system.includes(cmd)) {
+        const i = line2.indexOf(":");
+        if (i > 0) rows.push({ Property: line2.slice(0, i).trim(), Value: line2.slice(i + 1).trim() });
       } else if (cmd === commands.arp[0]) {
-        const m = /^(\d+\.\d+\.\d+\.\d+)\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line);
+        const m = /^(\d+\.\d+\.\d+\.\d+)\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line2);
         if (m) rows.push({ Address: m[1], "Age (min)": m[2], MAC: m[3], Interface: m[4] });
       } else if (cmd === commands.arp[1]) {
-        const ip = line.match(/\b\d+\.\d+\.\d+\.\d+\b/);
+        const ip = line2.match(/\b\d+\.\d+\.\d+\.\d+\b/);
         if (ip) {
-          const row = Object.fromEntries([...line.matchAll(/(\w+)=([^\s]+)/g)].map((m) => [m[1], m[2]]));
+          const row = pairs(line2);
           rows.push({
             Address: ip[0],
             Interface: row.ifname || row.dev,
-            MAC: line.match(/(?:[\da-f]{2}:){5}[\da-f]{2}/i)?.[0],
+            MAC: line2.match(/(?:[\da-f]{2}:){5}[\da-f]{2}/i)?.[0],
             State: states[parseInt(row.state, 16)] || row.state,
             Use: row.use,
             Confirm: row.confirm,
@@ -396,7 +601,7 @@
           });
         }
       } else if (cmd === commands.vpn[0]) {
-        const m = /^([\w-]+):\s+(\d+)\s+(\d+)$/.exec(line);
+        const m = /^([\w-]+):\s+(\d+)\s+(\d+)$/.exec(line2);
         if (m)
           rows.push({ Algorithm: m[1], "Encrypted / generated": m[2], "Decrypted / validated": m[3] });
       }
@@ -442,7 +647,7 @@
   }
   function badge(value) {
     const s = display(value);
-    const tone = /^(up|accept|enable|enabled|true|reachable|success|synchronized)$/i.test(s) ? "good" : /^(down|deny|drop|failed|false|unreachable|error)$/i.test(s) ? "bad" : "dim";
+    const tone = /^(up|accept|enabled?|true|reachable|success|synchronized|alive|established|full)$/i.test(s) ? "good" : /^(down|deny|drop|failed|false|unreachable|error|dead|idle)$/i.test(s) ? "bad" : "dim";
     return el("span", "badge " + tone, s);
   }
   var facts = (items) => el(
@@ -478,24 +683,37 @@
     extra = [],
     limit = 40,
     search = true,
-    cellText = (r, k) => display(r[k])
+    cellText = (r, k) => display(r[k]),
+    reportText = cellText
   } = {}) {
     if (!rows.length) return el("p", "empty", "No records returned.");
     const keys = /* @__PURE__ */ new Set();
     rows.forEach((row) => Object.keys(row).forEach((k) => keys.add(k)));
     const defaults = columns || [...keys];
     const all = [.../* @__PURE__ */ new Set([...defaults, ...keys])];
-    const box = el("div", "grid"), tools = el("div", "gridtools"), body = el("div", "scroll"), foot = el("div", "foot");
+    const secret = (k) => secretWord.test(k);
+    const plainText = (row, k, read) => secret(k) ? "[hidden]" : read(row, k);
+    const box = el("div", "grid"), tools2 = el("div", "gridtools"), body = el("div", "scroll"), foot = el("div", "foot");
     const input = field("Filter rows");
     input.type = "search";
     let active = [...defaults], offset = 0, sort = "", asc = true;
     const name = (k) => Object.hasOwn(labels, k) ? labels[k] : k;
     const collate = new Intl.Collator(void 0, { numeric: true, sensitivity: "base" });
-    const draw = () => {
+    const visible = () => {
       const q = input.value.trim().toLowerCase();
-      const filtered = q ? rows.filter((row) => active.some((k) => cellText(row, k).toLowerCase().includes(q))) : rows.slice();
+      const filtered = q ? rows.filter((row) => active.some((k) => plainText(row, k, cellText).toLowerCase().includes(q))) : rows.slice();
       if (sort)
-        filtered.sort((a, b) => collate.compare(cellText(a, sort), cellText(b, sort)) * (asc ? 1 : -1));
+        filtered.sort(
+          (a, b) => collate.compare(plainText(a, sort, cellText), plainText(b, sort, cellText)) * (asc ? 1 : -1)
+        );
+      return filtered;
+    };
+    box.table = () => ({
+      columns: active.map(name),
+      rows: visible().map((row) => active.map((k) => plainText(row, k, reportText)))
+    });
+    const draw = () => {
+      const filtered = visible();
       const tr = el("tr");
       for (const k of active) {
         const b = button(
@@ -513,14 +731,14 @@
       extra.forEach(([n2]) => tr.append(el("th", "", n2)));
       const tbody = el("tbody");
       for (const row of filtered.slice(offset, offset + limit)) {
-        const line = el("tr");
+        const line2 = el("tr");
         for (const k of active) {
-          const value = Object.hasOwn(row, k) ? row[k] : void 0;
+          const value = secret(k) ? "[hidden]" : Object.hasOwn(row, k) ? row[k] : void 0;
           const out = Object.hasOwn(render, k) ? render[k](value, row) : display(value);
-          line.append(el("td", "", out ?? "\u2014"));
+          line2.append(el("td", "", out ?? "\u2014"));
         }
-        for (const [, fn] of extra) line.append(el("td", "", fn(row)));
-        tbody.append(line);
+        for (const [, fn] of extra) line2.append(el("td", "", fn(row)));
+        tbody.append(line2);
       }
       body.replaceChildren(el("table", "", el("thead", "", tr), tbody));
       const n = filtered.length;
@@ -550,7 +768,7 @@
         offset = 0;
         draw();
       };
-      tools.append(input);
+      tools2.append(input);
     }
     if (custom) {
       let options = function() {
@@ -591,13 +809,13 @@
       };
       options();
       picker.hidden = true;
-      tools.append(
+      tools2.append(
         button("Columns", () => {
           picker.hidden = !picker.hidden;
         })
       );
-      box.append(tools, picker);
-    } else if (search) box.append(tools);
+      box.append(tools2, picker);
+    } else if (search) box.append(tools2);
     box.append(body, foot);
     draw();
     return box;
@@ -616,7 +834,7 @@
     else body.append(raw);
     return !denied;
   }
-  function commandList(ctx, list2, signal) {
+  function commandList(ctx, list2, signal, fold = false) {
     const out = el("div", "commands");
     const commands2 = [...new Set(list2.filter(Boolean))];
     if (!commands2.length) {
@@ -626,18 +844,23 @@
     const progress = el("p", "hint");
     progress.setAttribute("role", "status");
     out.append(progress);
-    const items = commands2.map((cmd) => {
+    const steps = fold && details("Steps");
+    const items = commands2.map((cmd, i) => {
       const status = el("span", "badge dim", "Queued");
       const body = el("div", "result");
-      out.append(el("div", "cmd", el("code", "", cmd), status), body);
+      (steps && i < commands2.length - 1 ? steps : out).append(
+        el("div", "cmd", el("code", "", cmd), status),
+        body
+      );
       return { cmd, status, body };
     });
+    if (steps) out.append(steps);
     const canceled = () => ctx.signal.aborted || signal?.aborted;
-    async function collect() {
+    async function collect2() {
       let completed = 0;
       for (const [i, { cmd, status, body }] of items.entries()) {
         if (canceled()) return;
-        progress.textContent = "Reading diagnostics \xB7 " + (i + 1) + " of " + items.length;
+        progress.textContent = "Reading \xB7 " + (i + 1) + " of " + items.length;
         status.textContent = "Reading\u2026";
         try {
           const r = await ctx.cli.run(cmd, signal);
@@ -646,18 +869,23 @@
           status.textContent = ok ? "Received" : "Rejected";
           status.className = ok ? "badge good" : "badge bad";
           if (ok) completed++;
+          else if (steps) throw Error("A step was rejected. The search stopped.");
         } catch (e) {
-          if (canceled()) return;
-          status.textContent = "Unavailable";
+          if (canceled()) {
+            status.textContent = progress.textContent = "Stopped";
+            return;
+          }
+          if (status.textContent !== "Rejected") status.textContent = "Unavailable";
           status.className = "badge bad";
           body.append(note(e.message, "error"));
+          if (steps) steps.open = true;
           for (const item of items.slice(i + 1)) item.status.textContent = "Skipped";
           break;
         }
       }
-      progress.textContent = "Automatic diagnostics \xB7 " + completed + " of " + items.length + " received";
+      progress.textContent = completed + " of " + items.length + " received";
     }
-    collect();
+    collect2();
     return out;
   }
 
@@ -843,6 +1071,97 @@
     return Promise.all(waiting);
   }
 
+  // src/tools.js
+  var groups = Object.keys(catalog);
+  function tools(ctx, panel) {
+    const search = field("Find a tool or command"), tabs = el("div", "tabs"), list2 = el("div", "parts"), names = el("datalist");
+    search.type = "search";
+    names.id = "fgm-names";
+    let group = groups[0];
+    let running;
+    function input(kind) {
+      const f = field(inputLabel(kind));
+      if (kind === "name") f.setAttribute("list", names.id);
+      return f;
+    }
+    function check(f, ok, message) {
+      f.setCustomValidity(ok ? "" : message);
+      if (!ok) f.reportValidity();
+      return ok;
+    }
+    function tool([title, command, about]) {
+      const kind = inputKind(command), out = el("div"), fields = command ? kind ? [input(kind)] : [] : ["Source IPv4", "Destination IPv4", "Port"].map((x) => field(x));
+      const run = () => {
+        const values = fields.map((f) => f.value.trim());
+        fields.forEach((f) => f.setCustomValidity(""));
+        let commands2;
+        if (command) {
+          if (kind && !check(fields[0], validInput(kind, values[0]), "Enter one " + inputLabel(kind) + "."))
+            return;
+          commands2 = [toolCommand(command, values[0], ctx.info?.version)];
+        } else {
+          const [src, dst, port] = values;
+          commands2 = sessionCommands({ src, dst, port });
+          if (!check(fields[0], commands2.length, "Enter a valid source or destination address.")) return;
+        }
+        running?.abort();
+        running = new AbortController();
+        out.replaceChildren(commandList(ctx, commands2, running.signal, !command));
+      };
+      for (const f of fields) {
+        f.oninput = () => fields.forEach((x) => x.setCustomValidity(""));
+        f.onkeydown = (e) => {
+          if (e.key === "Enter") run();
+        };
+      }
+      return el(
+        "section",
+        "tool",
+        el(
+          "div",
+          "toolhead",
+          el("div", "", el("h3", "", title), about && el("p", "muted", about)),
+          el("div", "gridtools", fields, button("Run", run))
+        ),
+        el(
+          "code",
+          "",
+          command ? toolCommand(command, "\u2026", ctx.info?.version) || command.replace(/^!/, "") : "diagnose sys session list"
+        ),
+        out
+      );
+    }
+    function draw() {
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = words.length ? Object.entries(catalog).flatMap(
+        ([name, items]) => items.filter((item) => {
+          const text = [name, ...item].join(" ").toLowerCase();
+          return words.every((w) => text.includes(w));
+        })
+      ) : catalog[group];
+      [...tabs.children].forEach(
+        (b, i) => b.setAttribute("aria-pressed", !words.length && groups[i] === group)
+      );
+      running?.abort();
+      list2.replaceChildren(...found.map(tool));
+      if (!found.length) list2.append(el("p", "empty", "No matching tool."));
+    }
+    tabs.append(
+      ...groups.map(
+        (name) => button(name, () => {
+          group = name;
+          search.value = "";
+          draw();
+        })
+      )
+    );
+    search.oninput = draw;
+    panel.append(search, tabs, names, list2);
+    draw();
+    return ctx.api?.request("cmdb/system/interface", { format: "name" }).then((d) => names.append(...d.results.map((x) => Object.assign(el("option"), { value: x.name })))).catch(() => {
+    });
+  }
+
   // src/vpn.js
   var actions = {
     up: ["Bring up", "ipsec/tunnel_up", "Starts negotiation for the selected Phase 2."],
@@ -942,6 +1261,52 @@
       index: dialup && indexed ? String(r.dialup_index) : ""
     };
   }
+  function assess(r, id2) {
+    if (id2.aggregate) return [];
+    const phase1 = count(r.connection_count);
+    if (phase1 === "Unknown" || !Array.isArray(r.proxyid))
+      return [["Undetermined. The inventory did not report both phases.", "warn"]];
+    if (phase1 === "Down")
+      return [
+        [
+          "Phase 1 is not connected. Check that the peer is reachable, then compare IKE version, proposals and authentication on both sides.",
+          "error"
+        ]
+      ];
+    const selectors = list(r.proxyid);
+    const down = selectors.filter((p) => p.status === "down");
+    const found = [];
+    if (!selectors.length) found.push(["Phase 1 is connected but no selector was reported.", "warn"]);
+    else if (down.length === selectors.length)
+      found.push([
+        "Phase 1 is connected but every selector is down. Compare selectors, Phase 2 proposals and PFS with the peer.",
+        "error"
+      ]);
+    else if (down.length)
+      found.push([
+        "Some selectors are down \xB7 " + down.map((p) => display(p.p2name)).join(", ") + ". Compare them with the peer.",
+        "warn"
+      ]);
+    if (down.length === selectors.length || r.incoming_bytes == null || r.outgoing_bytes == null)
+      return found;
+    const inbound = Number(r.incoming_bytes), outbound = Number(r.outgoing_bytes);
+    if (outbound > 0 && inbound === 0)
+      found.push([
+        "Traffic is sent but none has returned. Check the remote route and policy, and whether ESP or UDP 4500 is filtered.",
+        "warn"
+      ]);
+    else if (inbound > 0 && outbound === 0)
+      found.push([
+        "Traffic arrives but none is sent. Check the local route and policy toward the peer.",
+        "warn"
+      ]);
+    else if (inbound === 0 && outbound === 0)
+      found.push([
+        "Connected with no traffic counted. Check the local route and policy, or send a test packet.",
+        "warn"
+      ]);
+    return found.length ? found : [["Both phases are up and traffic was counted in both directions.", "ok"]];
+  }
   function parentNames(rows) {
     const parents = /* @__PURE__ */ new Map();
     for (const r of rows) {
@@ -1036,7 +1401,11 @@
         return false;
       };
       ctx.reportAction?.("Reset Phase 2 \xB7 " + p.p2name + " \xB7 Waiting for Down\u2026", "info");
-      await send("down");
+      try {
+        await send("down");
+      } catch (e) {
+        throw Error(e.message + " No Up request was sent. The selector may be down.");
+      }
       let down = false;
       try {
         down = await observe("down");
@@ -1196,6 +1565,7 @@
       "drill",
       identityFacts(id2),
       id2.lock ? note(id2.lock) : null,
+      assess(r, id2).map(([text, tone]) => note(text, tone)),
       links,
       el(
         "div",
@@ -1297,6 +1667,17 @@
             if (k === "connection_count") return count(r.connection_count);
             return display(r[k]);
           },
+          // Comma-separated parts keep each state readable after its name becomes an alias.
+          reportText: (r, k) => {
+            const id2 = records.get(r);
+            const join = (parts2) => [...new Set(parts2.filter(Boolean))].join(", ") || "\u2014";
+            if (id2.aggregate && ["connection_count", "proxyid"].includes(k)) return "Profile only";
+            if (k === "name") return join([id2.profile, id2.name]);
+            if (k === "username") return join([id2.member, id2.endpoint]);
+            if (k === "proxyid") return join([phase2(r.proxyid), selectorNames(r)]);
+            if (k === "connection_count") return count(r.connection_count);
+            return display(r[k]);
+          },
           render: {
             name: (_, r) => {
               const id2 = records.get(r);
@@ -1328,6 +1709,163 @@
     return ctx.refreshInventory();
   }
 
+  // src/report.js
+  var plain = /^(?:—|-?\d+(?:,\d{3})*(?:\.\d+)? ?(?:%|ms|[KMGT]?B)?|(?:en|dis)abled?|up|down|unknown|alive|dead|error|accept|deny|drop|ipsec|true|false|yes|no|all|any|none|always|root|(?:un)?reachable|received|rejected|static|connected?|local|bgp|ospf6?|rip|isis|kernel|established|idle|active|full|profile only|no selectors|\d+ up · \d+ down(?: · \d+ unknown)?|(?:all|dns|https?|ping|ssh|ntp|snmp)(?:_\w+)?)$/i;
+  var structural = new Set(
+    "action status state nat log group version proto protocol type fortios build interval sync metric distance priority age uptime device-time-utc server-mode reachable".split(
+      " "
+    )
+  );
+  var mask = /^(?:0\.0\.0\.0|(?:255\.){1,3}\d+(?:\.0)*)$/;
+  var private4 = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|127\.)/;
+  var isIPv6 = (s) => {
+    if (s === "::" || (s.match(/:/g) || []).length < 2) return false;
+    try {
+      return !!new URL("http://[" + s + "]/");
+    } catch {
+      return false;
+    }
+  };
+  function sanitizer(identifiers = []) {
+    const aliases = /* @__PURE__ */ new Map(), counts = {};
+    let names;
+    const alias = (kind, value) => {
+      const key = value.toLowerCase();
+      if (!aliases.has(key)) {
+        counts[kind] = (counts[kind] || 0) + 1;
+        aliases.set(key, kind + "-" + counts[kind]);
+        names = null;
+      }
+      return aliases.get(key);
+    };
+    for (const [kind, value] of identifiers) if (value) alias(kind, String(value));
+    function text(value) {
+      let s = String(value);
+      names ??= [...aliases.keys()].filter((k) => k.length > 1).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      if (names)
+        s = s.replace(
+          new RegExp("(?<![\\w.-])(?:" + names + ")(?![\\w-])", "gi"),
+          (x) => aliases.get(x.toLowerCase())
+        );
+      return s.replace(/[\w.+-]+@[\w.-]+/g, (x) => alias("account", x)).replace(/\b(?:[\da-f]{2}[:-]){5}[\da-f]{2}\b/gi, (x) => alias("mac", x)).replace(/\bF[A-Z0-9]{15}\b/g, (x) => alias("serial", x)).replace(
+        /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g,
+        (x) => mask.test(x) ? x : alias(private4.test(x) ? "private-ip" : "public-ip", x)
+      ).replace(/(?<![\w:.])[\da-f:.]*:[\da-f:.]*(?![\w:])/gi, (x) => isIPv6(x) ? alias("ipv6", x) : x).replace(/\b(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}\b/gi, (x) => alias("host", x));
+    }
+    function cell(column, value) {
+      const s = String(value).trim();
+      const kind = column.toLowerCase().replace(/[^a-z\d]+/g, "-");
+      if (kind === "remote-as" && s !== "\u2014") return alias(kind, s);
+      if (plain.test(s)) return s;
+      if (structural.has(kind)) return text(s);
+      return s.split(", ").map((part) => {
+        if (plain.test(part)) return part;
+        const seen = text(part);
+        return seen !== part && /^[a-z\d-]+-\d+(?:[/:]\d+)?$/.test(seen) ? seen : alias(kind, part);
+      }).join(", ");
+    }
+    return { text, cell };
+  }
+  var line = (cells) => "| " + cells.map((c) => c.replace(/\|/g, "\\|").replace(/\n/g, " ")).join(" | ") + " |";
+  function compose({ title, version, firmware, identifiers = [], checks, sections }, includeCLI) {
+    const safe = sanitizer(identifiers);
+    const out = [
+      "# FG-Magic report \xB7 " + title,
+      "",
+      "- FG-Magic " + version,
+      "- FortiOS " + (firmware || "unavailable"),
+      "- Created " + (/* @__PURE__ */ new Date()).toISOString(),
+      "- Names and addresses are replaced with aliases. Review before sharing."
+    ];
+    const tables2 = sections.map(
+      ({ tables: tables3 }) => tables3.flatMap(({ columns, rows }) => [
+        "",
+        line(columns),
+        line(columns.map(() => "---")),
+        ...rows.map((row) => line(row.map((v, i) => safe.cell(columns[i], v))))
+      ])
+    );
+    sections.forEach(({ title: title2, notes, commands: commands2 }, i) => {
+      out.push("", "## " + title2, ...notes.map((n) => "\n> " + safe.text(n)), ...tables2[i]);
+      for (const { name, status, output } of commands2) {
+        out.push("", "`" + safe.text(name) + "` \xB7 " + status);
+        if (output && includeCLI)
+          out.push("", "```text", safe.text(output).replace(/`{3,}/g, "'''"), "```");
+      }
+    });
+    out.push("", "## Connection checks", "", ...checks.map(([k, v]) => "- " + k + " \xB7 " + safe.text(v)));
+    return out.join("\n") + "\n";
+  }
+  function collect(main) {
+    const text = (n) => n.textContent.trim();
+    const blocks = [...main.querySelectorAll(".parts > .facts, .parts > .notice, section")].filter(
+      (block) => !block.matches(".tool") || block.querySelector(".cmd")
+    );
+    return blocks.map((block) => {
+      const own = (selector) => [block, ...block.querySelectorAll(selector)].filter(
+        (n) => n.matches(selector) && !n.closest(".result")
+      );
+      const items = own(".facts").map((f) => ({
+        columns: ["Property", "Value"],
+        facts: [...f.children].map((c) => [text(c.children[0]), text(c.children[1])])
+      }));
+      return {
+        title: block.querySelector("h3")?.textContent || "Summary",
+        notes: own(".notice").map(text),
+        tables: [
+          ...items.map(({ facts: facts2 }) => ({
+            columns: facts2.map((f) => f[0]),
+            rows: [facts2.map((f) => f[1])]
+          })),
+          ...own(".grid").filter((g) => g.table).map((g) => g.table())
+        ],
+        commands: own(".cmd").map((c) => ({
+          name: text(c.querySelector("code")),
+          status: text(c.querySelector(".badge")),
+          output: c.nextElementSibling?.querySelector("pre")?.textContent || ""
+        }))
+      };
+    });
+  }
+  function openReport(root, main, meta) {
+    const sections = collect(main);
+    const cli = el("input");
+    cli.type = "checkbox";
+    const preview = el("textarea");
+    preview.readOnly = true;
+    preview.setAttribute("aria-label", "Report preview");
+    const draw = () => {
+      preview.value = compose({ ...meta, sections }, cli.checked);
+    };
+    cli.onchange = draw;
+    const save = button("Save file", () => {
+      const link = el("a");
+      link.href = URL.createObjectURL(new Blob([preview.value], { type: "text/markdown" }));
+      link.download = "fg-magic-report.md";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1e3);
+    });
+    const dialog = el(
+      "dialog",
+      "wide report",
+      el(
+        "div",
+        "row spread",
+        el("h2", "", "Report \xB7 " + meta.title),
+        button("Close", () => dialog.close())
+      ),
+      note(
+        "Known names, addresses, serials and accounts are replaced. Free text can still identify a device. Read the preview before sharing."
+      ),
+      preview,
+      el("div", "row spread", el("label", "", cli, " Include CLI output"), save)
+    );
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    draw();
+    root.append(dialog);
+    dialog.showModal();
+  }
+
   // src/main.js
   var id = "fg-magic-tools-v030";
   async function boot() {
@@ -1345,9 +1883,10 @@
     const cancel = () => controller.abort();
     document[pending] = true;
     window.addEventListener("pagehide", cancel, { once: true });
-    let status;
+    let status, theme;
     try {
       status = await client({ scope, signal: controller.signal, timeout: 6e3 }).request(STATUS);
+      theme = await unpack();
     } catch {
       return;
     } finally {
@@ -1356,23 +1895,40 @@
     }
     if (controller.signal.aborted || !fortiGateStatus(status) || !guiCandidate() || new URL(location.href).searchParams.get("vdom") !== requested || document.getElementById(id))
       return;
-    mount(scope, status);
+    mount(scope, status, theme);
   }
-  function mount(currentScope, initialStatus) {
+  async function unpack() {
+    try {
+      const bytes2 = Uint8Array.from(atob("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"), (c) => c.charCodeAt(0));
+      const stream = new Blob([bytes2]).stream().pipeThrough(new DecompressionStream("deflate"));
+      return await new Response(stream).text();
+    } catch {
+      return "";
+    }
+  }
+  function mount(currentScope, initialStatus, theme) {
     const host = document.createElement("div");
     host.id = id;
     const root = host.attachShadow({ mode: "open" });
-    if ("adoptedStyleSheets" in root && "replaceSync" in CSSStyleSheet.prototype) {
+    try {
       const sheet = new CSSStyleSheet();
-      sheet.replaceSync(":host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483638!important;pointer-events:none!important;direction:ltr!important;color-scheme:light!important}*{box-sizing:border-box}[hidden]{display:none!important}.frame,.reopen,dialog{font:14px/1.48 Segoe UI,Arial,sans-serif;color:#172e40;pointer-events:auto;letter-spacing:normal;text-align:left}.frame{position:absolute;inset:4vh 3vw;max-width:1520px;margin:auto;display:grid;grid-template-columns:190px minmax(0,1fr);border-radius:13px;background:#f4f7fa;box-shadow:0 22px 88px #0a203c40,0 0 0 100vmax #0c203453;overflow:hidden}.reopen{position:absolute;right:22px;bottom:26px;background:#113a48;color:#fff;border:1px solid #426471;font-weight:600;border-radius:10px;box-shadow:0 5px 22px #06203835;padding:12px 25px}button,input{font:inherit;color:inherit;border:1px solid #ccd7df;border-radius:6px;background:#fff;padding:7px 12px;min-width:0}button,summary,a{cursor:pointer}button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:600;font-size:13px;white-space:nowrap}button:hover:not(:disabled){background:#eaf7f5;color:#075c56;border-color:#64acaa}button:disabled{opacity:.52;cursor:default}:focus-visible{outline:3px solid #4296d7;outline-offset:2px}svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linejoin:round;stroke-linecap:round;flex:none}aside{display:flex;flex-direction:column;min-height:0;overflow:auto;gap:8px;background:#102c3a;color:#e6f2f5;padding:0 12px}.brand{display:flex;align-items:center;gap:9px;margin:0 7px;height:69px;border-bottom:1px solid #2e4753;font-size:21px}.brand svg{width:28px;height:28px;color:#5bddbd}.navtitle,.stamp{color:#9db7c3;font-size:11px;letter-spacing:1.15px;margin:20px 9px 6px;font-weight:600}nav{display:grid;gap:4px;overflow:auto}nav :focus-visible{outline-offset:-3px}button.page{justify-content:flex-start;border:0;background:none;color:#d9e7ed;padding:12px 10px;font-size:14px;gap:10px;font-weight:500}button.page[aria-current=page]{background:#1e5159;color:#fff;box-shadow:inset 3px 0 #64dfbd}button.page[aria-current=page] svg{color:#68e5c2}.credits{margin:auto 6px 15px;border-top:1px solid #36515e;padding-top:13px}.stamp{margin:0 0 7px;color:#e6f2f5;font-size:12px;letter-spacing:.4px}.credits a{color:inherit;text-decoration:none}.credits .fork{display:inline-flex;align-items:center;gap:5px;font-size:15px;color:#7ee3cd;font-weight:700}.fork span,.source{font-size:12px;color:#bdd1dc;font-weight:400}.source{margin-top:4px;white-space:nowrap}.credits svg{width:13px;height:13px}.credits a:hover{color:#fff;text-decoration:underline}.work{display:flex;flex-direction:column;min-height:0;min-width:0}.top,.context,.row,.cmd,.gridtools,.foot,.pair,.selector{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top,.context,.foot,.spread,.cmd,.pair{justify-content:space-between}.top,.context{padding:12px 24px}.top{background:#fff;border-bottom:1px solid #dae3eb;flex-wrap:nowrap;min-height:69px}.identity{display:flex;gap:12px;align-items:baseline;flex:1;min-width:0;overflow:hidden}.version,.device{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.version{font-size:16px}.device,.muted,.hint,.foot,small{color:#516779;font-size:13px}.lock{font-size:12px;font-weight:600;color:#096252;background:#e4f5ef;border-radius:20px;padding:5px 11px}.square{width:32px;height:32px;font-size:20px;font-weight:400}.scope,.scope label{display:flex;align-items:center;gap:8px;font-size:13px;color:#476175;font-weight:600;min-width:0}.scope input{width:158px;color:#143146;font-weight:400}.refresh svg{width:14px;height:14px}.heading{padding:6px 24px 14px}h2,h3,p{margin:0}h2{font-size:24px;letter-spacing:-.5px;line-height:1.3}h3{font-size:15px;margin-bottom:12px}.heading p{margin-top:4px}.content{overflow:auto;flex:1;padding:2px 24px 18px;overscroll-behavior:contain}.parts,.pageview{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}section,.facts{background:#fff;border:1px solid #dce4eb;border-radius:10px;overflow:hidden}section{padding:16px 18px}.facts{display:flex;flex-wrap:wrap;padding:15px 0;gap:12px 0}section .facts{border:none;padding:4px 0}.facts>div{flex:1;min-width:130px;padding:2px 18px;border-left:1px solid #e1e8ed;overflow-wrap:anywhere}.facts>div:first-child{border:0}.facts strong{display:block;font-size:16px;margin-top:3px}.cmd{padding:11px 0;border-top:1px solid #e3e9ef}.inspect{color:#006559;background:#ecf7f4;border-color:#b6dcd2;padding:5px 16px}pre,code{font:13px/1.5 Consolas,monospace;overflow-wrap:anywhere}pre{margin:6px 0;padding:14px;max-height:42vh;overflow:auto;background:#102b38;color:#e3f5f3;border-radius:7px;white-space:pre-wrap}.result:not(:empty){padding:0 0 15px}details{padding:10px 0}summary,a{font-weight:600;color:#006b67}summary{margin:0 0 3px}.diagnostics{background:#fff;padding:10px 24px;border-top:1px solid #dce4eb;max-height:35%;overflow:auto;font-size:13px}.pair{padding:5px 0;border-top:1px solid #e2eaf0;overflow-wrap:anywhere}.gridtools{margin:5px 0 12px}.gridtools input{width:min(290px,100%)}.scroll{overflow:auto;max-height:55vh;border:1px solid #dce4eb;border-radius:7px}table{border-spacing:0;width:100%;font-size:13px;line-height:1.42}th,td{text-align:left;padding:10px 12px;vertical-align:top;border-bottom:1px solid #e5edf1}th{position:sticky;top:0;white-space:nowrap;z-index:1;color:#435c70;background:#edf3f7}td{max-width:450px;min-width:70px;white-space:pre-line;overflow-wrap:anywhere}tr:last-child td{border-bottom:none}tbody tr:hover{background:#f3fcfa}.header{background:transparent;border:0;padding:0;font-size:12px;text-transform:capitalize}.foot{margin-top:9px}.foot span{margin-right:auto}.badge{display:inline-block;font-size:12px;font-weight:600;border-radius:5px;padding:3px 7px;white-space:nowrap}.good{color:#075f42;background:#dff6eb}.bad{color:#9e3223;background:#ffebe6}.dim{background:#eef2f6;color:#395162}.picker,.selector{padding:12px;background:#f4f7fa;margin:10px 0;border-radius:8px}.checks{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));max-height:180px;overflow:auto;gap:8px;font-size:13px;overflow-wrap:anywhere}.checks label{display:flex;gap:6px;align-items:center;cursor:pointer}input[type=checkbox]{accent-color:#007563}.notice,.empty{padding:10px 14px;border-radius:7px;font-size:13px;background:#eaf4fa;color:#214e67;overflow-wrap:anywhere}section .notice,.result p{margin-bottom:10px}.warn{background:#fff2d6;color:#774508}.error{background:#fff0ed;color:#972a1d}.ok{color:#006044;background:#d9f5e7}.banner:not(:empty){margin:0 24px 10px}dialog{border:1px solid #c3d2da;padding:22px;border-radius:12px;width:min(460px,92vw);max-height:85vh;box-shadow:0 15px 70px #0f29394d}dialog::backdrop{background:#0a213980}dialog p,dialog .notice{margin:12px 0}dialog input{width:100%}.confirmation{overflow-wrap:anywhere}.wide{width:min(780px,94vw)}.end{justify-content:flex-end;margin-top:16px}.drill{margin-top:16px}.selector>.row{margin-left:auto}.selector p{flex-basis:100%;margin:0;overflow-wrap:anywhere}.operate,.danger{color:#aa3526;border-color:#e8b8ae}button.danger{background:#a62e1d;color:#fff}@media(max-width:900px){.frame{inset:1vh 1vw;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}aside{display:block;min-width:0;padding:6px 10px}nav{display:flex;overscroll-behavior:contain}button.page{flex:none}.credits{margin:5px 0 0;padding-top:4px;display:flex;justify-content:space-between;align-items:center;gap:0 8px;flex-wrap:wrap}.stamp{margin:0;letter-spacing:0}.credits .fork{font-size:12px;gap:3px}.stamp,.fork span,.source{font-size:11px;margin:0}.brand,.navtitle{display:none}.top,.context,.heading,.content,.diagnostics{padding-left:13px;padding-right:13px}.top{min-height:54px;padding-block:8px}.identity{display:grid;gap:0}.scope input{width:95px}section{padding:12px}.lock{display:none}.context{gap:6px;padding-block:8px}.scope,.scope label{gap:4px}h2{font-size:20px}.heading p{display:none}.scope button,.refresh{padding:6px 8px}button.page{padding:9px}.heading{padding-block:4px 10px}}@media(max-width:450px){.credits svg{display:none}.refresh svg{display:none}.scope input{width:70px}.scope label{font-size:11px}.facts strong{font-size:14px}}.shield{position:absolute;inset:0;pointer-events:auto}.hint{margin:0 0 10px}.work>.notice{margin:0 24px 12px}.content[inert]{opacity:.45}.stacked{min-width:100px;overflow-wrap:anywhere}.stacked small,.identity-facts strong{display:block;margin-top:4px}.stacked small{font-size:12px}.identity-facts{display:grid;gap:10px 18px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));padding:12px 14px;margin:10px 0;border:1px solid #d7e4ec;border-radius:8px;overflow-wrap:anywhere}dialog h2{overflow-wrap:anywhere}");
+      sheet.replaceSync(theme);
       root.adoptedStyleSheets = [sheet];
-    } else root.append(el("style", "", ":host{all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483638!important;pointer-events:none!important;direction:ltr!important;color-scheme:light!important}*{box-sizing:border-box}[hidden]{display:none!important}.frame,.reopen,dialog{font:14px/1.48 Segoe UI,Arial,sans-serif;color:#172e40;pointer-events:auto;letter-spacing:normal;text-align:left}.frame{position:absolute;inset:4vh 3vw;max-width:1520px;margin:auto;display:grid;grid-template-columns:190px minmax(0,1fr);border-radius:13px;background:#f4f7fa;box-shadow:0 22px 88px #0a203c40,0 0 0 100vmax #0c203453;overflow:hidden}.reopen{position:absolute;right:22px;bottom:26px;background:#113a48;color:#fff;border:1px solid #426471;font-weight:600;border-radius:10px;box-shadow:0 5px 22px #06203835;padding:12px 25px}button,input{font:inherit;color:inherit;border:1px solid #ccd7df;border-radius:6px;background:#fff;padding:7px 12px;min-width:0}button,summary,a{cursor:pointer}button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:600;font-size:13px;white-space:nowrap}button:hover:not(:disabled){background:#eaf7f5;color:#075c56;border-color:#64acaa}button:disabled{opacity:.52;cursor:default}:focus-visible{outline:3px solid #4296d7;outline-offset:2px}svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linejoin:round;stroke-linecap:round;flex:none}aside{display:flex;flex-direction:column;min-height:0;overflow:auto;gap:8px;background:#102c3a;color:#e6f2f5;padding:0 12px}.brand{display:flex;align-items:center;gap:9px;margin:0 7px;height:69px;border-bottom:1px solid #2e4753;font-size:21px}.brand svg{width:28px;height:28px;color:#5bddbd}.navtitle,.stamp{color:#9db7c3;font-size:11px;letter-spacing:1.15px;margin:20px 9px 6px;font-weight:600}nav{display:grid;gap:4px;overflow:auto}nav :focus-visible{outline-offset:-3px}button.page{justify-content:flex-start;border:0;background:none;color:#d9e7ed;padding:12px 10px;font-size:14px;gap:10px;font-weight:500}button.page[aria-current=page]{background:#1e5159;color:#fff;box-shadow:inset 3px 0 #64dfbd}button.page[aria-current=page] svg{color:#68e5c2}.credits{margin:auto 6px 15px;border-top:1px solid #36515e;padding-top:13px}.stamp{margin:0 0 7px;color:#e6f2f5;font-size:12px;letter-spacing:.4px}.credits a{color:inherit;text-decoration:none}.credits .fork{display:inline-flex;align-items:center;gap:5px;font-size:15px;color:#7ee3cd;font-weight:700}.fork span,.source{font-size:12px;color:#bdd1dc;font-weight:400}.source{margin-top:4px;white-space:nowrap}.credits svg{width:13px;height:13px}.credits a:hover{color:#fff;text-decoration:underline}.work{display:flex;flex-direction:column;min-height:0;min-width:0}.top,.context,.row,.cmd,.gridtools,.foot,.pair,.selector{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top,.context,.foot,.spread,.cmd,.pair{justify-content:space-between}.top,.context{padding:12px 24px}.top{background:#fff;border-bottom:1px solid #dae3eb;flex-wrap:nowrap;min-height:69px}.identity{display:flex;gap:12px;align-items:baseline;flex:1;min-width:0;overflow:hidden}.version,.device{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.version{font-size:16px}.device,.muted,.hint,.foot,small{color:#516779;font-size:13px}.lock{font-size:12px;font-weight:600;color:#096252;background:#e4f5ef;border-radius:20px;padding:5px 11px}.square{width:32px;height:32px;font-size:20px;font-weight:400}.scope,.scope label{display:flex;align-items:center;gap:8px;font-size:13px;color:#476175;font-weight:600;min-width:0}.scope input{width:158px;color:#143146;font-weight:400}.refresh svg{width:14px;height:14px}.heading{padding:6px 24px 14px}h2,h3,p{margin:0}h2{font-size:24px;letter-spacing:-.5px;line-height:1.3}h3{font-size:15px;margin-bottom:12px}.heading p{margin-top:4px}.content{overflow:auto;flex:1;padding:2px 24px 18px;overscroll-behavior:contain}.parts,.pageview{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}section,.facts{background:#fff;border:1px solid #dce4eb;border-radius:10px;overflow:hidden}section{padding:16px 18px}.facts{display:flex;flex-wrap:wrap;padding:15px 0;gap:12px 0}section .facts{border:none;padding:4px 0}.facts>div{flex:1;min-width:130px;padding:2px 18px;border-left:1px solid #e1e8ed;overflow-wrap:anywhere}.facts>div:first-child{border:0}.facts strong{display:block;font-size:16px;margin-top:3px}.cmd{padding:11px 0;border-top:1px solid #e3e9ef}.inspect{color:#006559;background:#ecf7f4;border-color:#b6dcd2;padding:5px 16px}pre,code{font:13px/1.5 Consolas,monospace;overflow-wrap:anywhere}pre{margin:6px 0;padding:14px;max-height:42vh;overflow:auto;background:#102b38;color:#e3f5f3;border-radius:7px;white-space:pre-wrap}.result:not(:empty){padding:0 0 15px}details{padding:10px 0}summary,a{font-weight:600;color:#006b67}summary{margin:0 0 3px}.diagnostics{background:#fff;padding:10px 24px;border-top:1px solid #dce4eb;max-height:35%;overflow:auto;font-size:13px}.pair{padding:5px 0;border-top:1px solid #e2eaf0;overflow-wrap:anywhere}.gridtools{margin:5px 0 12px}.gridtools input{width:min(290px,100%)}.scroll{overflow:auto;max-height:55vh;border:1px solid #dce4eb;border-radius:7px}table{border-spacing:0;width:100%;font-size:13px;line-height:1.42}th,td{text-align:left;padding:10px 12px;vertical-align:top;border-bottom:1px solid #e5edf1}th{position:sticky;top:0;white-space:nowrap;z-index:1;color:#435c70;background:#edf3f7}td{max-width:450px;min-width:70px;white-space:pre-line;overflow-wrap:anywhere}tr:last-child td{border-bottom:none}tbody tr:hover{background:#f3fcfa}.header{background:transparent;border:0;padding:0;font-size:12px;text-transform:capitalize}.foot{margin-top:9px}.foot span{margin-right:auto}.badge{display:inline-block;font-size:12px;font-weight:600;border-radius:5px;padding:3px 7px;white-space:nowrap}.good{color:#075f42;background:#dff6eb}.bad{color:#9e3223;background:#ffebe6}.dim{background:#eef2f6;color:#395162}.picker,.selector{padding:12px;background:#f4f7fa;margin:10px 0;border-radius:8px}.checks{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));max-height:180px;overflow:auto;gap:8px;font-size:13px;overflow-wrap:anywhere}.checks label{display:flex;gap:6px;align-items:center;cursor:pointer}input[type=checkbox]{accent-color:#007563}.notice,.empty{padding:10px 14px;border-radius:7px;font-size:13px;background:#eaf4fa;color:#214e67;overflow-wrap:anywhere}section .notice,.result p{margin-bottom:10px}.warn{background:#fff2d6;color:#774508}.error{background:#fff0ed;color:#972a1d}.ok{color:#006044;background:#d9f5e7}.banner:not(:empty){margin:0 24px 10px}dialog{border:1px solid #c3d2da;padding:22px;border-radius:12px;width:min(460px,92vw);max-height:85vh;box-shadow:0 15px 70px #0f29394d}dialog::backdrop{background:#0a213980}dialog p,dialog .notice{margin:12px 0}dialog input{width:100%}.confirmation{overflow-wrap:anywhere}.wide{width:min(780px,94vw)}.end{justify-content:flex-end;margin-top:16px}.drill{margin-top:16px}.selector>.row{margin-left:auto}.selector p{flex-basis:100%;margin:0;overflow-wrap:anywhere}.operate,.danger{color:#aa3526;border-color:#e8b8ae}button.danger{background:#a62e1d;color:#fff}@media(max-width:900px){.frame{inset:1vh 1vw;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}aside{display:block;min-width:0;padding:6px 10px}nav{display:flex;overscroll-behavior:contain}button.page{flex:none}.credits{margin:5px 0 0;padding-top:4px;display:flex;justify-content:space-between;align-items:center;gap:0 8px;flex-wrap:wrap}.stamp{margin:0;letter-spacing:0}.credits .fork{font-size:12px;gap:3px}.stamp,.fork span,.source{font-size:11px;margin:0}.brand,.navtitle{display:none}.top,.context,.heading,.content,.diagnostics{padding-left:13px;padding-right:13px}.top{min-height:54px;padding-block:8px}.identity{display:grid;gap:0}.scope input{width:95px}section{padding:12px}.lock{display:none}.context{gap:6px;padding-block:8px}.scope,.scope label{gap:4px}h2{font-size:20px}.heading p{display:none}.scope button,.refresh{padding:6px 8px}button.page{padding:9px}.heading{padding-block:4px 10px}}@media(max-width:450px){.credits svg{display:none}.refresh svg{display:none}.scope input{width:70px}.scope label{font-size:11px}.facts strong{font-size:14px}}.shield{position:absolute;inset:0;pointer-events:auto}.hint{margin:0 0 10px}.work>.notice{margin:0 24px 12px}.content[inert]{opacity:.45}.stacked{min-width:100px;overflow-wrap:anywhere}.stacked small,.identity-facts strong{display:block;margin-top:4px}.stacked small{font-size:12px}.identity-facts{display:grid;gap:10px 18px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));padding:12px 14px;margin:10px 0;border:1px solid #d7e4ec;border-radius:8px;overflow-wrap:anywhere}dialog h2{overflow-wrap:anywhere}"));
+    } catch {
+      root.append(el("style", "", theme));
+    }
     const pages = [
       [
         "System info",
         system,
         "Device status and system settings",
         "M3 4h18v13H3zM8 21h8m-4-4v4M6 9h5M6 12h8"
+      ],
+      [
+        "CLI tools",
+        tools,
+        "Read-only answers that otherwise need typed commands",
+        "M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"
       ],
       [
         "ARP info",
@@ -1444,6 +2000,9 @@
     reopen.hidden = true;
     const refresh = button("Refresh", () => show(index), "refresh");
     refresh.prepend(icon("M20 4v6h-6M4 20v-6h6M5 9a8 8 0 0 1 14-1l1 2M4 14l1 2a8 8 0 0 0 14-1"));
+    const report = button("Report", saveReport, "refresh");
+    report.title = "Preview a sanitized copy of this view";
+    report.prepend(icon("M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7"));
     const apply = button("Apply", setScope);
     const bar = el(
       "div",
@@ -1482,7 +2041,7 @@
       el(
         "footer",
         "credits",
-        el("div", "stamp", "FG-Magic / 0.3.5"),
+        el("div", "stamp", "FG-Magic / 0.4.0"),
         fork,
         el(
           "div",
@@ -1498,7 +2057,7 @@
       "div",
       "work",
       bar,
-      el("div", "context", actions2, refresh),
+      el("div", "context", actions2, el("div", "row", report, refresh)),
       el("div", "heading", heading, desc),
       pending,
       banner,
@@ -1530,6 +2089,7 @@
       disposed = true;
       ctx?.controller.abort();
       window.removeEventListener("pagehide", unload);
+      window.removeEventListener("beforeunload", warn);
       host.remove();
       if (!force && previous?.isConnected) previous.focus({ preventScroll: true });
     }
@@ -1558,8 +2118,23 @@
       vdom.setCustomValidity("");
       syncField();
     };
+    const warn = (e) => e.preventDefault();
     function setBusy(busy) {
-      for (const n of [...buttons, close, minimize, vdom, apply, refresh]) n.disabled = busy;
+      window[busy ? "addEventListener" : "removeEventListener"]("beforeunload", warn);
+      for (const n of [...buttons, close, minimize, vdom, apply, refresh, report]) n.disabled = busy;
+    }
+    function saveReport() {
+      if (disposed || ctx?.busy || root.querySelector("dialog[open]")) return;
+      openReport(root, main, {
+        title: pages[index][0],
+        version: "0.4.0",
+        firmware: [ctx.info?.version, ctx.info?.build && "build " + ctx.info.build].filter(Boolean).join(" "),
+        identifiers: [
+          ["device", ctx.info?.results?.hostname],
+          ["vdom", ctx.scope === "root" ? "" : ctx.scope]
+        ],
+        checks: [...records]
+      });
     }
     function reportAction(msg, tone) {
       banner.replaceChildren(note(msg, tone));
@@ -1573,7 +2148,7 @@
       syncField();
       const controller = new AbortController(), signal = controller.signal;
       records = /* @__PURE__ */ new Map();
-      const report = (key, value) => {
+      const track = (key, value) => {
         if (!signal.aborted) {
           records.set(key, value);
           updateChecks();
@@ -1585,17 +2160,17 @@
       desc.textContent = pages[i][2];
       banner.replaceChildren();
       buttons.forEach((b, j) => b.setAttribute("aria-current", j === i ? "page" : "false"));
-      report("Transport", location.protocol === "https:" ? "HTTPS" : "HTTP \xB7 operations and CLI locked");
-      report("CLI", "No commands for this view");
+      track("Transport", location.protocol === "https:" ? "HTTPS" : "HTTP \xB7 operations and CLI locked");
+      track("CLI", "No commands for this view");
       const slot = el("div", "pageview", el("p", "muted", "Reading device status\u2026"));
       main.replaceChildren(slot);
       main.scrollTop = 0;
       device.textContent = "Checking status\u2026";
       vlabel.textContent = "FG-Magic";
-      const statusClient = client({ scope, signal, report, timeout: 6e3 });
+      const statusClient = client({ scope, signal, report: track, timeout: 6e3 });
       try {
         const status = verified ?? await statusClient.request(STATUS);
-        if (verified) report(STATUS, "FortiGate verified");
+        if (verified) track(STATUS, "FortiGate verified");
         if (signal.aborted) return;
         if (!object(status.results)) throw Error("Unexpected system status format.");
         context.info = status;
@@ -1606,11 +2181,11 @@
         }
         vlabel.textContent = String(status.results.hostname || "FortiGate");
         device.textContent = [status.version, status.build ? "build " + status.build : ""].filter(Boolean).join(" \xB7 ") || "Version unavailable";
-        report(
+        track(
           "Compatibility",
           supported(status.version) ? "Target release family \xB7 verify on device" : "Unrecognized release \xB7 viewing only"
         );
-        if (!status.results.hostname) report("Prompt", "Host missing \xB7 detect from CLI");
+        if (!status.results.hostname) track("Prompt", "Host missing \xB7 detect from CLI");
         if (!supported(status.version))
           banner.replaceChildren(
             note("Unrecognized firmware. Operations are disabled. Verify results in the native GUI.")
@@ -1623,8 +2198,8 @@
           banner.replaceChildren(note("System status unavailable. Viewing only. " + e.message));
       }
       if (signal.aborted) return;
-      context.api = client({ scope: context.scope, signal, report });
-      report("REST VDOM", context.scope || "Session default \xB7 not confirmed");
+      context.api = client({ scope: context.scope, signal, report: track });
+      track("REST VDOM", context.scope || "Session default \xB7 not confirmed");
       const result = context.info?.results;
       const identity = context.info?.serial || result?.hostname;
       if (!identity || identity !== vdomState.identity) vdomState = { identity };
@@ -1639,7 +2214,7 @@
         hostname: context.info?.results?.hostname || "",
         scope: context.scope,
         signal,
-        state: (s) => report("CLI", s)
+        state: (s) => track("CLI", s)
       });
       slot.replaceChildren();
       const body = el("div", "parts");
