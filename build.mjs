@@ -1,4 +1,5 @@
 import { build, transform } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { Script } from 'node:vm';
 const version = JSON.parse(await readFile('package.json')).version;
@@ -34,4 +35,12 @@ const url =
   compact.replace(/[%#\x20"<>\x60]/g, (x) => '%' + x.charCodeAt(0).toString(16).toUpperCase());
 if (decodeURIComponent(new URL(url).href.slice(11)) !== compact) throw Error('URL round trip failed');
 await writeFile(prefix + '.txt', url);
+const sums = [];
+for (const path of [prefix + '.js', prefix + '.txt']) {
+  const digest = createHash('sha256')
+    .update(await readFile(path))
+    .digest('hex');
+  sums.push(digest + '  ' + path);
+}
+await writeFile('SHA256SUMS', sums.join('\n') + '\n');
 console.log(prefix + '.txt', url.length, 'bytes');

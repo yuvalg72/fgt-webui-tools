@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -33,7 +34,8 @@ jobs:
         run: |
           npm run build
           sha256sum --check SHA256SUMS
-          git diff --exit-code -- dist
+          git diff --exit-code -- dist SHA256SUMS
+          node tests/check-version.mjs HEAD^1
       - run: node --test tests/*.test.js
       - name: Install browser test dependencies
         run: |

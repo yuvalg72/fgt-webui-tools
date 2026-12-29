@@ -5,7 +5,8 @@ from urllib.parse import urlsplit, unquote, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 root = Path(__file__).resolve().parents[1]
-url = (root / 'dist/FG-Magic-0.3.0.txt').read_text()
+FGM_VERSION = json.loads((root / 'package.json').read_text())['version']
+url = (root / f'dist/FG-Magic-{FGM_VERSION}.txt').read_text()
 assert url.startswith('javascript:') and '\n' not in url
 body = unquote(url[11:])
 strict = "script-src 'self' fos-cdn.fortinet.com"
@@ -30,7 +31,7 @@ def automatic(page,expected):
 
 def credits(page,desktop=True):
     stamp = page.locator('aside .stamp')
-    expect(stamp).to_have_text('FG-Magic / 0.3.0')
+    expect(stamp).to_have_text(f'FG-Magic / {FGM_VERSION}')
     box = stamp.bounding_box()
     links = page.locator('aside a')
     expect(links).to_have_count(3)

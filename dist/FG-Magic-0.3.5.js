@@ -1,4 +1,4 @@
-/* FG-Magic 0.3.0 | Fork by yuvalg72 | Based on fwsec/FortiGate WebUI Tools by Danny Jung and contributors | GNU GPLv3 | see LICENSE */
+/* FG-Magic 0.3.5 | Fork by yuvalg72 | Based on fwsec/FortiGate WebUI Tools by Danny Jung and contributors | GNU GPLv3 | see LICENSE */
 (() => {
   // src/api.js
   var STATUS = "monitor/system/status";
@@ -1482,7 +1482,7 @@
       el(
         "footer",
         "credits",
-        el("div", "stamp", "FG-Magic / 0.3.0"),
+        el("div", "stamp", "FG-Magic / 0.3.5"),
         fork,
         el(
           "div",
