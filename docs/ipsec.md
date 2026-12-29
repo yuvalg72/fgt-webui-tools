@@ -14,6 +14,10 @@ A **profile** is the configured Phase 1 gateway. A **session** is one live conne
 
 FG-Magic uses the monitor's explicit `parent` field and preserves the exact session name. A numeric suffix alone does not prove a parent relationship. **Profile only** rows and unresolved dial-up identities are read-only.
 
+## What the state shows
+
+**Details** starts with a finding based on the inventory, such as Phase 1 not connected, some selectors down, or traffic counted in one direction only. It describes what the counters show at that moment. It does not prove a cause. Missing data is reported as undetermined.
+
 ## Before changing state
 
 > [!WARNING]

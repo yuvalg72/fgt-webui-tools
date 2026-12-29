@@ -4,7 +4,7 @@
 
 ## Save the bookmark
 
-1. Open [FG-Magic-0.3.5.txt](../dist/FG-Magic-0.3.5.txt). Choose **Raw** or **Download raw file** in GitHub. You can review the [readable JavaScript](../dist/FG-Magic-0.3.5.js) and [checksums](../SHA256SUMS) first.
+1. Open [FG-Magic-0.4.0.txt](../dist/FG-Magic-0.4.0.txt). Choose **Raw** or **Download raw file** in GitHub. You can review the [readable JavaScript](../dist/FG-Magic-0.4.0.js) and [checksums](../SHA256SUMS) first.
 2. Copy the entire single line, including `javascript:` at the start. Keep the percent escapes intact.
 3. Create a bookmark named **FG-Magic**. Paste the line into its URL field and save. Reopen the editor to verify the prefix is still there.
 
@@ -16,7 +16,7 @@
 | Safari on macOS | Save a bookmark, open **Edit Bookmarks** and edit its address. |
 | Other browsers | Use the bookmark editor if it accepts a full `javascript:` URL. |
 
-These are setup instructions. Browser policies, URL length limits, mobile bookmark handling and FortiOS security settings can affect launch. Check [test coverage](verification.md) before relying on a particular combination.
+These are setup instructions. Use Chrome 100, Firefox 113 or newer. Browser policies, URL length limits, mobile bookmark handling and FortiOS security settings can affect launch. Check [test coverage](verification.md) before relying on a particular combination.
 
 ## First run
 
@@ -24,10 +24,10 @@ Sign in, wait for the management page to finish loading and select **FG-Magic**.
 
 ![System info with the device, firmware, VDOM and three completed diagnostic reads on a simulated device](images/fg-magic.png)
 
-Try [the diagnostic views](diagnostics.md). If the panel stays closed, follow [launch troubleshooting](troubleshooting.md#the-panel-stays-closed). Opening a view starts reads. [IPsec operations](ipsec.md) require separate confirmation.
+Open [CLI tools](cli-tools.md) for commands the GUI does not offer, or try [the diagnostic views](diagnostics.md). If the panel stays closed, follow [launch troubleshooting](troubleshooting.md#the-panel-stays-closed). Opening a diagnostic view starts reads. CLI tools wait until you select **Run**. [IPsec operations](ipsec.md) require separate confirmation.
 
 ## Update or remove
 
-Keep the previous bookmark if you need to roll back. Replace the full URL, reload the WebUI and reopen FG-Magic. Check **FG-Magic / 0.3.5** at the bottom of the sidebar. Bookmarks do not update automatically.
+Keep the previous bookmark if you need to roll back. Replace the full URL, reload the WebUI and reopen FG-Magic. Check **FG-Magic / 0.4.0** at the bottom of the sidebar. Bookmarks do not update automatically.
 
 To roll back, restore the saved URL and reload. To remove the tool, close the panel, delete the bookmark and reload. Removing a bookmark cannot undo an operation the FortiGate already accepted.
