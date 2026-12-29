@@ -3,7 +3,7 @@
 <p align="center"><strong>Run FortiGate diagnostics from the browser tab you already have open.</strong></p>
 
 <p align="center">
-  <a href="dist/FG-Magic-0.3.5.txt"><strong>Get FG-Magic 0.3.5</strong></a> &nbsp; · &nbsp;
+  <a href="dist/FG-Magic-0.3.6.txt"><strong>Get FG-Magic 0.3.6</strong></a> &nbsp; · &nbsp;
   <a href="docs/getting-started.md">Install the bookmark</a> &nbsp; · &nbsp;
   <a href="CHANGELOG.md">What’s new</a>
 </p>
@@ -20,7 +20,7 @@ Two peers can share a public IP and a Phase 1 profile. FG-Magic shows the member
 
 **Experimental** · Targets FortiOS 7.2, 7.4 and 7.6. [Setup instructions](docs/getting-started.md) cover Chrome, Firefox, Edge, Safari and other browsers that allow JavaScript bookmarks. [Check test coverage](docs/verification.md). IPsec resets can interrupt traffic.
 
-[Get help](SUPPORT.md) · [Report a bug](https://github.com/yuvalg72/fgt-webui-tools/issues/new?template=bug-report.yml) · [Request a feature](https://github.com/yuvalg72/fgt-webui-tools/issues/new?template=feature-request.yml) · [Contribute](CONTRIBUTING.md)
+[Get help](SUPPORT.md) · [Report a bug](https://github.com/yuvalg72/fg-magic/issues/new?template=bug-report.yml) · [Request a feature](https://github.com/yuvalg72/fg-magic/issues/new?template=feature-request.yml) · [Contribute](CONTRIBUTING.md)
 
 ---
 

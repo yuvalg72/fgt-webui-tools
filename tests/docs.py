@@ -7,7 +7,7 @@ import yaml
 
 root = Path(__file__).resolve().parents[1]
 forms = root / '.github' / 'ISSUE_TEMPLATE'
-repo = 'https://github.com/yuvalg72/fgt-webui-tools'
+repo = 'https://github.com/yuvalg72/fg-magic'
 support = (root / 'SUPPORT.md').read_text(encoding='utf-8')
 readme = (root / 'README.md').read_text(encoding='utf-8')
 links = re.compile(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"')

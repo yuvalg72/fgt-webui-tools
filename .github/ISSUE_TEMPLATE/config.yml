@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Installation and troubleshooting
-    url: https://github.com/yuvalg72/fgt-webui-tools/blob/main/docs/troubleshooting.md
+    url: https://github.com/yuvalg72/fg-magic/blob/main/docs/troubleshooting.md
     about: Check launch, permissions, VDOM context and incomplete results.
   - name: Security concerns
-    url: https://github.com/yuvalg72/fgt-webui-tools/blob/main/SECURITY.md
+    url: https://github.com/yuvalg72/fg-magic/blob/main/SECURITY.md
     about: Keep vulnerability details and device data out of public issues.

@@ -35,7 +35,7 @@ def credits(page,desktop=True):
     box = stamp.bounding_box()
     links = page.locator('aside a')
     expect(links).to_have_count(3)
-    items = [('yuvalg72','yuvalg72/fgt-webui-tools'), ('fwsec','fwsec/fgt-webui-tools'),
+    items = [('yuvalg72','yuvalg72/fg-magic'), ('fwsec','fwsec/fgt-webui-tools'),
              ('GPLv3','fwsec/fgt-webui-tools/blob/main/LICENSE')]
     expect(links.first).to_contain_text('Fork by')
     for i,(label,path) in enumerate(items):

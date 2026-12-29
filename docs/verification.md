@@ -1,4 +1,4 @@
-# Verification record for 0.3.5
+# Verification record for 0.3.6
 
 FG-Magic targets FortiOS 7.2, 7.4 and 7.6. These results come from simulated WebUI sessions. Test your browser, permissions and firmware together on a lab device before operational use.
 

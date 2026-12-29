@@ -166,7 +166,7 @@ function mount(currentScope, initialStatus) {
     link.referrerPolicy = 'no-referrer';
     return link;
   }
-  const fork = credit('yuvalg72', 'https://github.com/yuvalg72/fgt-webui-tools', 'fork');
+  const fork = credit('yuvalg72', 'https://github.com/yuvalg72/fg-magic', 'fork');
   fork.prepend(el('span', '', 'Fork by'));
   fork.append(icon('M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5'));
   const left = el(
