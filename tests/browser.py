@@ -1,5 +1,5 @@
 """Browser-only fixtures. Never contact a device or a real external service."""
-import os, json, sys, shutil, re
+import argparse, os, json, sys, shutil, re
 from pathlib import Path
 from urllib.parse import urlsplit, unquote, parse_qs
 from playwright.sync_api import sync_playwright, expect
@@ -548,9 +548,12 @@ def scenario(b,mode):
     l.done();print('PASS',mode,flush=True)
 
 if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser', choices=['chromium', 'firefox'], default='chromium')
+    engine = parser.parse_args().browser
     with sync_playwright() as api:
-        b=api.chromium.launch(**launch)
-        print('Chromium',b.version,flush=True)
+        b = api.firefox.launch(headless=True) if engine == 'firefox' else api.chromium.launch(**launch)
+        print(engine.capitalize(), b.version, flush=True)
         for case in unrelated+rejected+accepted:launch_check(b,case)
         for ver,build in [('v7.2.6',1575),('v7.4.4',2662),('v7.6.8',3744),('v7.6.9',3752)]:smoke(b,ver,build)
         for case in prompt_cases:scenario(b,case)
