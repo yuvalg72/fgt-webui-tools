@@ -1,0 +1,4 @@
+dist/*.txt -text
+tests/fixtures/*.txt -text
+*.pdf binary
+*.png binary
