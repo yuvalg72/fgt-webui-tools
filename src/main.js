@@ -1,17 +1,48 @@
 import { client, STATUS, object, scopeOK, supported } from './api.js';
+import { guiCandidate, fortiGateStatus } from './launch.js';
 import { ConsoleQueue, vdomMode } from './cli.js';
 import { el, button, field, note, details } from './view.js';
 import { system, arp, local, ntp, firewall } from './modules.js';
 import { vpn } from './vpn.js';
 
 const id = 'fg-magic-tools-v030';
-function boot() {
-  if (!/^https?:$/.test(location.protocol)) return;
+async function boot() {
+  if (!guiCandidate()) return;
   const old = document.getElementById(id);
   if (old) {
-    old.dispatchEvent(new Event('fgm-open'));
+    if (old.shadowRoot?.querySelector('.frame')) old.dispatchEvent(new Event('fgm-open'));
     return;
   }
+  // Coalesce clicks while the initial check is in flight without adding a DOM placeholder.
+  const pending = Symbol.for(id);
+  if (document[pending]) return;
+  const requested = new URL(location.href).searchParams.get('vdom');
+  const scope = scopeOK(requested) ? requested : '';
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  document[pending] = true;
+  window.addEventListener('pagehide', cancel, { once: true });
+  let status;
+  try {
+    status = await client({ scope, signal: controller.signal, timeout: 6000 }).request(STATUS);
+  } catch {
+    return;
+  } finally {
+    window.removeEventListener('pagehide', cancel);
+    delete document[pending];
+  }
+  if (
+    controller.signal.aborted ||
+    !fortiGateStatus(status) ||
+    !guiCandidate() ||
+    new URL(location.href).searchParams.get('vdom') !== requested ||
+    document.getElementById(id)
+  )
+    return;
+  mount(scope, status);
+}
+
+function mount(currentScope, initialStatus) {
   const host = document.createElement('div');
   host.id = id;
   const root = host.attachShadow({ mode: 'open' });
@@ -72,9 +103,7 @@ function boot() {
   let index = 0,
     ctx,
     disposed = false,
-    records = new Map(),
-    currentScope = new URL(location.href).searchParams.get('vdom') || '';
-  if (!scopeOK(currentScope)) currentScope = '';
+    records = new Map();
   let vdomState = {};
   const vdom = field('VDOM', currentScope),
     device = el('span', 'device', 'Checking device…'),
@@ -230,7 +259,7 @@ function boot() {
   function reportAction(msg, tone) {
     banner.replaceChildren(note(msg, tone));
   }
-  async function show(i) {
+  async function show(i, verified) {
     if (ctx?.busy || disposed) return;
     ctx?.controller.abort();
     root.querySelectorAll('dialog').forEach((d) => d.remove());
@@ -261,7 +290,8 @@ function boot() {
     vlabel.textContent = 'FG-Magic';
     const statusClient = client({ scope, signal, report, timeout: 6000 });
     try {
-      const status = await statusClient.request(STATUS);
+      const status = verified ?? (await statusClient.request(STATUS));
+      if (verified) report(STATUS, 'FortiGate verified');
       if (signal.aborted) return;
       if (!object(status.results)) throw Error('Unexpected system status format.');
       context.info = status;
@@ -325,7 +355,7 @@ function boot() {
   }
   document.body.append(host);
   open();
-  show(0);
+  show(0, initialStatus);
 }
 if (document.body) boot();
 else document.addEventListener('DOMContentLoaded', boot, { once: true });

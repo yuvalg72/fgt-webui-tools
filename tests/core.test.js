@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fortiGateStatus } from '../src/launch.js';
 import { client, readCookie, scopeOK, supported } from '../src/api.js';
 import {
   ConsoleQueue,
@@ -423,4 +424,31 @@ test('mode indicators distinguish disabled, enabled and unreported VDOM modes', 
     assert.equal(vdomMode(value), 'enabled');
   assert.equal(vdomMode(undefined, 'root', null, 'unknown'), undefined);
   assert.equal(vdomMode('disabled', true), 'enabled');
+});
+
+test('launch accepts FortiGate model and VM identity without depending on a hostname', () => {
+  const status = { status: 'success', version: 'v7.6.9', results: { model_name: 'FortiGate' } };
+  assert.equal(fortiGateStatus(status), true);
+  assert.equal(fortiGateStatus({ ...status, results: { model: 'FortiGate-VM64-KVM' } }), true);
+  assert.equal(fortiGateStatus({ ...status, results: {}, serial: 'FGVM000000000000' }), true);
+  assert.equal(
+    fortiGateStatus({ ...status, results: { model_name: 'FortiManager' }, serial: 'FGVM000000000000' }),
+    false,
+  );
+});
+test('launch rejects failed and generic API responses', () => {
+  const valid = { status: 'success', version: 'v7.4.4', results: { model_name: 'FortiGate' } };
+  for (const update of [
+    { status: 'error' },
+    { status: null },
+    { version: null },
+    { version: 'invalid' },
+    { results: [] },
+    { results: null },
+    { results: { hostname: 'FortiGate' } },
+    { results: { model_name: 'FortiAnalyzer' } },
+    { results: { model_name: 'FortiGateway' } },
+    { results: { model_name: ['FortiGate'] } },
+  ])
+    assert.equal(fortiGateStatus({ ...valid, ...update }), false);
 });

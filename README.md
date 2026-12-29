@@ -21,6 +21,14 @@ This experimental fork targets FortiOS 7.2, 7.4 and 7.6. The [offline checks](do
 
 If a favorite is blocked, leave browser and FortiGate protections in place. Record the exact firmware, profile class, symptom, sanitized path and error category. Never send cookie values, configuration, full console transcripts or HAR files.
 
+## When the bookmark opens
+
+Select the favorite **after signing in and waiting for the FortiGate WebUI to load**. On an unrelated page the bookmark exits silently, without adding a panel, taking focus or opening a connection. The first check looks at existing WebUI elements and same-origin resource timing entries. It does not read cookies.
+
+On a possible management page FG-Magic makes one same-origin, read-only system status request. The panel and CLI start only after the response confirms a successful FortiGate status with firmware and product identification. The first view reuses that response. A login page, expired session, denied status request or unrecognized product leaves the page unchanged.
+
+If the panel stays closed on your own device, verify that the session is active and the administrator profile can read system status. A customized GUI or a proxy that hides the expected page markers or product fields can prevent identification. Keep browser protections in place.
+
 ## Automatic diagnostics
 
 Opening a view collects its data once. Results appear as they arrive. Refresh starts a new collection for that view. Switching views cancels its pending requests. The links below the version identify the fork, original project and license. They open GitHub in a separate tab only when clicked.
