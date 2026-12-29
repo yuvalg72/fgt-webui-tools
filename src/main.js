@@ -1,5 +1,5 @@
 import { client, STATUS, object, scopeOK, supported } from './api.js';
-import { ConsoleQueue } from './cli.js';
+import { ConsoleQueue, vdomMode } from './cli.js';
 import { el, button, field, note, details } from './view.js';
 import { system, arp, local, ntp, firewall } from './modules.js';
 import { vpn } from './vpn.js';
@@ -75,6 +75,7 @@ function boot() {
     records = new Map(),
     currentScope = new URL(location.href).searchParams.get('vdom') || '';
   if (!scopeOK(currentScope)) currentScope = '';
+  let vdomState = {};
   const vdom = field('VDOM', currentScope),
     device = el('span', 'device', 'Checking device…'),
     vlabel = el('strong', 'version', 'FG-Magic');
@@ -294,7 +295,19 @@ function boot() {
     if (signal.aborted) return;
     context.api = client({ scope: context.scope, signal, report });
     report('REST VDOM', context.scope || 'Session default · not confirmed');
+    // Reuse mode information from the automatic System checks only for this device.
+    const result = context.info?.results;
+    const identity = context.info?.serial || result?.hostname;
+    if (!identity || identity !== vdomState.identity) vdomState = { identity };
+    vdomState.mode =
+      vdomMode(
+        result?.vdom_mode,
+        result?.['vdom-mode'],
+        result?.vdom_enabled,
+        result?.virtual_domain,
+      ) ?? vdomState.mode;
     context.cli = new ConsoleQueue({
+      vdom: vdomState,
       hostname: context.info?.results?.hostname || '',
       scope: context.scope,
       signal,

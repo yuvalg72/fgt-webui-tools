@@ -1,4 +1,4 @@
-import { parseOutput } from './cli.js';
+import { parseOutput, scopeConflict } from './cli.js';
 
 export function display(x) {
   if (x == null || x === '') return '—';
@@ -220,8 +220,8 @@ function showResult(ctx, cmd, body, r) {
     /^(?:command fail\b|command parse error\b|unknown (?:command|action)\b|permission denied\b|access denied\b)/im.test(
       r.body,
     );
-  body.append(el('p', 'muted', 'CLI prompt · ' + r.host + ' · ' + (r.domain || 'no VDOM shown')));
-  if (ctx.scope && r.domain !== ctx.scope)
+  body.append(el('p', 'muted', 'CLI prompt · ' + r.host + (r.domain ? ' · ' + r.domain : '')));
+  if (scopeConflict(ctx.scope, r.domain, ctx.cli.vdom.mode))
     body.append(note('The CLI prompt does not confirm the selected REST VDOM.'));
   const parsed = denied ? [] : parseOutput(cmd, r.body);
   if (parsed.length)

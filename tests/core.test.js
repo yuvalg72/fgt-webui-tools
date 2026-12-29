@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { client, readCookie, scopeOK, supported } from '../src/api.js';
-import { ConsoleQueue, prompt, vpnCommand, redact, parseOutput } from '../src/cli.js';
+import {
+  ConsoleQueue,
+  scopeConflict,
+  vdomMode,
+  prompt,
+  vpnCommand,
+  redact,
+  parseOutput,
+} from '../src/cli.js';
 import { phase2, perform, tunnelIdentity } from '../src/vpn.js';
 globalThis.location = new URL('https://lab.invalid:10443/');
 globalThis.document = { cookie: 'ccsrftoken="lab"' };
@@ -395,4 +403,24 @@ test('protect a shared profile and reject reused sessions or a changed NAT endpo
     await assert.rejects(perform(ctx, target, null, 'clear'));
     assert.equal(sent.length, 0);
   }
+});
+
+test('default root can have a bare prompt, explicit scope mismatches always matter', () => {
+  for (const mode of [undefined, 'disabled', 'enabled']) {
+    assert.equal(scopeConflict('', '', mode), false);
+    assert.equal(scopeConflict('root', '', mode), mode === 'enabled');
+    assert.equal(scopeConflict('root', 'root', mode), false);
+    assert.equal(scopeConflict('root', 'other', mode), true);
+    assert.equal(scopeConflict('blue', '', mode), true);
+    assert.equal(scopeConflict('blue', 'red', mode), true);
+    assert.equal(scopeConflict('blue', 'blue', mode), false);
+  }
+});
+test('mode indicators distinguish disabled, enabled and unreported VDOM modes', () => {
+  for (const value of [false, 0, 'no-vdom', 'Disabled', 'disable'])
+    assert.equal(vdomMode(value), 'disabled');
+  for (const value of [true, 1, 'enable', 'multi-vdom', 'multiple', 'split-task', 'split-vdom'])
+    assert.equal(vdomMode(value), 'enabled');
+  assert.equal(vdomMode(undefined, 'root', null, 'unknown'), undefined);
+  assert.equal(vdomMode('disabled', true), 'enabled');
 });

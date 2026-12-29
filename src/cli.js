@@ -53,9 +53,35 @@ export function prompt(s, hostname) {
     ? { index: m.index, host: m[1], domain: m[2] || '' }
     : null;
 }
+// REST can report root on a device whose CLI shows just "hostname #".
+export function vdomMode(...values) {
+  let disabled = false;
+  for (const value of values) {
+    const mode = String(value ?? '')
+      .trim()
+      .toLowerCase();
+    if (/^(?:1|true|enable[d]?|multi(?:ple|-vdom)?|split(?:-task|-vdom)?)$/.test(mode))
+      return 'enabled';
+    if (/^(?:0|false|disable[d]?|no-vdom)$/.test(mode)) disabled = true;
+  }
+  return disabled ? 'disabled' : undefined;
+}
+export function scopeConflict(scope, domain, mode) {
+  if (!scope) return false;
+  if (domain) return domain !== scope;
+  return scope !== 'root' || mode === 'enabled';
+}
+
 export class ConsoleQueue {
-  constructor({ hostname = '', scope = '', signal, timeout = 16000, state = () => {} } = {}) {
-    Object.assign(this, { hostname, scope, signal, timeout, state });
+  constructor({
+    hostname = '',
+    scope = '',
+    vdom = {},
+    signal,
+    timeout = 16000,
+    state = () => {},
+  } = {}) {
+    Object.assign(this, { hostname, scope, vdom, signal, timeout, state });
     this.tail = Promise.resolve();
     signal?.addEventListener('abort', () => this.dispose(), { once: true });
   }
@@ -119,7 +145,7 @@ export class ConsoleQueue {
       const send = () => {
         if (done || sent) return;
         const context = this.hint?.domain;
-        if (isNamed(cmd) && (!this.scope || (context ? context !== this.scope : this.scope !== 'root')))
+        if (isNamed(cmd) && (!this.scope || scopeConflict(this.scope, context, this.vdom.mode)))
           return finish('CLI context does not confirm this VDOM. Tunnel diagnostics stopped.');
         if (isNamed(cmd) && !this.hint)
           return finish('CLI prompt was not confirmed. Tunnel diagnostics stopped.');
@@ -155,6 +181,12 @@ export class ConsoleQueue {
         if (!body) return;
         if (body.startsWith(cmd)) body = body.slice(cmd.length).trim();
         if (!body) body = 'Command completed without output.';
+        if (cmd === 'get system status' || cmd === 'get system global') {
+          const mode = /^[ \t]*(?:Virtual domain configuration|vdom-mode)[ \t]*:[ \t]*(\S+)/im.exec(
+            body,
+          );
+          this.vdom.mode = vdomMode(mode?.[1]) ?? this.vdom.mode;
+        }
         this.state('Connected');
         finish(null, { body: redact(body), domain: tail.domain, host: tail.host });
       };
