@@ -136,6 +136,39 @@
     return { request, list: list2, scope, signal };
   }
 
+  // src/launch.js
+  function guiCandidate() {
+    const { protocol, origin, pathname } = location;
+    if (!/^https?:$/.test(protocol) || /^\/(?:ng\/)?(?:login(?:check|\.html?)?|logout|remote|sslvpn|api)(?:\/|$)/i.test(pathname) || document.querySelector('form[action*="logincheck"]'))
+      return false;
+    const prefix = origin + "/api/v2/";
+    if (performance.getEntriesByType("resource").some(
+      ({ name, initiatorType }) => (initiatorType === "fetch" || initiatorType === "xmlhttprequest") && name.startsWith(prefix) && /^(?:monitor\/system\/(?:status|resource|available-interfaces|firmware)|cmdb\/system\/(?:global|interface))(?:[/?]|$)/.test(
+        name.slice(prefix.length)
+      )
+    ))
+      return true;
+    const menu = document.querySelector("nu-nav-entry");
+    if (menu && document.getElementById("ng1-app")) return true;
+    const branded = /\bFortiGate\b/i.test(document.title);
+    if (!branded && !menu) return false;
+    if (branded && (menu || /^\/ng\//.test(pathname) || document.querySelector("f-icon, .ftnt-device-fortinet")))
+      return true;
+    return [...document.scripts].some(
+      (s) => s.src.startsWith(origin + "/") && /^\/(?:[a-f0-9]{32}|static)\/runtime\.js(?:[?#]|$)/i.test(s.src.slice(origin.length))
+    );
+  }
+  function fortiGateStatus(data) {
+    if (data?.status !== "success" || !object(data.results) || typeof data.version !== "string" || !/^v?\d+\.\d+\.\d+\b/.test(data.version))
+      return false;
+    const r = data.results;
+    const model = r.model_name || r.model || r.platform || "";
+    const serial = data.serial || r.serial;
+    if (typeof model !== "string") return false;
+    if (/^FortiGate(?:\b|VM|\d)/i.test(model)) return true;
+    return !/^Forti/i.test(model) && typeof serial === "string" && /^FG[A-Z0-9]{8,}$/i.test(serial);
+  }
+
   // src/cli.js
   var commands = {
     system: ["get system status", "get system global", "get system settings"],
@@ -1297,13 +1330,35 @@
 
   // src/main.js
   var id = "fg-magic-tools-v030";
-  function boot() {
-    if (!/^https?:$/.test(location.protocol)) return;
+  async function boot() {
+    if (!guiCandidate()) return;
     const old = document.getElementById(id);
     if (old) {
-      old.dispatchEvent(new Event("fgm-open"));
+      if (old.shadowRoot?.querySelector(".frame")) old.dispatchEvent(new Event("fgm-open"));
       return;
     }
+    const pending = Symbol.for(id);
+    if (document[pending]) return;
+    const requested = new URL(location.href).searchParams.get("vdom");
+    const scope = scopeOK(requested) ? requested : "";
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    document[pending] = true;
+    window.addEventListener("pagehide", cancel, { once: true });
+    let status;
+    try {
+      status = await client({ scope, signal: controller.signal, timeout: 6e3 }).request(STATUS);
+    } catch {
+      return;
+    } finally {
+      window.removeEventListener("pagehide", cancel);
+      delete document[pending];
+    }
+    if (controller.signal.aborted || !fortiGateStatus(status) || !guiCandidate() || new URL(location.href).searchParams.get("vdom") !== requested || document.getElementById(id))
+      return;
+    mount(scope, status);
+  }
+  function mount(currentScope, initialStatus) {
     const host = document.createElement("div");
     host.id = id;
     const root = host.attachShadow({ mode: "open" });
@@ -1358,8 +1413,7 @@
       svg.append(s);
       return svg;
     }
-    let index = 0, ctx, disposed = false, records = /* @__PURE__ */ new Map(), currentScope = new URL(location.href).searchParams.get("vdom") || "";
-    if (!scopeOK(currentScope)) currentScope = "";
+    let index = 0, ctx, disposed = false, records = /* @__PURE__ */ new Map();
     let vdomState = {};
     const vdom = field("VDOM", currentScope), device = el("span", "device", "Checking device\u2026"), vlabel = el("strong", "version", "FG-Magic");
     vdom.maxLength = 79;
@@ -1510,7 +1564,7 @@
     function reportAction(msg, tone) {
       banner.replaceChildren(note(msg, tone));
     }
-    async function show(i) {
+    async function show(i, verified) {
       if (ctx?.busy || disposed) return;
       ctx?.controller.abort();
       root.querySelectorAll("dialog").forEach((d) => d.remove());
@@ -1540,7 +1594,8 @@
       vlabel.textContent = "FG-Magic";
       const statusClient = client({ scope, signal, report, timeout: 6e3 });
       try {
-        const status = await statusClient.request(STATUS);
+        const status = verified ?? await statusClient.request(STATUS);
+        if (verified) report(STATUS, "FortiGate verified");
         if (signal.aborted) return;
         if (!object(status.results)) throw Error("Unexpected system status format.");
         context.info = status;
@@ -1597,7 +1652,7 @@
     }
     document.body.append(host);
     open();
-    show(0);
+    show(0, initialStatus);
   }
   if (document.body) boot();
   else document.addEventListener("DOMContentLoaded", boot, { once: true });

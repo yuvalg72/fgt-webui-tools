@@ -53,6 +53,89 @@ def shot(page,name):
         Path(capture).mkdir(parents=True,exist_ok=True)
         page.screenshot(path=str(Path(capture)/(name+'.png')))
 
+# Every page and response here is synthetic. The browser never reaches a real host.
+unrelated = ['plain','title-only','path-only','other-appliance','login','login-form','vpn-portal','cookie-only','foreign-api']
+rejected = ['missing','html','status403','status401','status404','not-fortigate','generic-json',
+            'network-error','pagehide','scope-changed','login-during-start']
+accepted = ['observed-api','double-launch','vm-serial']
+
+def launch_check(browser,case):
+    page=browser.new_page()
+    page.set_default_timeout(3500)
+    errors=[]
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.on('dialog',lambda d:(errors.append('dialog'),d.dismiss()))
+    title='FortiGate - Lab'
+    path='/ng/system'
+    form=''
+    if case in ('plain','path-only','cookie-only','foreign-api','observed-api'):title='Example'
+    if case in ('plain','title-only','cookie-only','foreign-api'):path='/article'
+    if case=='other-appliance':title='Switch management'
+    if case=='login':path='/login'
+    if case=='vpn-portal':path='/remote/login'
+    if case=='login-form':form='<form action="/logincheck"><input type="password"></form>'
+    def serve(route):
+        req=route.request
+        if req.resource_type=='document':
+            return route.fulfill(content_type='text/html',headers={'Content-Security-Policy':strict},
+                  body=f'<!DOCTYPE html><title>{title}</title><body>{form}<button>Original</button></body>')
+        if req.url.endswith('/api/v2/cmdb/system/interface'):
+            return route.fulfill(json={},headers={'Access-Control-Allow-Origin':'*'})
+        if req.url.endswith('/favicon.ico'):return route.fulfill(status=204)
+        errors.append('Unexpected resource')
+        return route.abort()
+    page.route('**/*',serve)
+    page.goto('https://lab.invalid:8443'+path)
+    if case in ('foreign-api','observed-api'):
+        prefix='https://other.invalid' if case=='foreign-api' else ''
+        page.evaluate("url=>fetch(url).then(r=>r.json())",prefix+'/api/v2/cmdb/system/interface')
+        page.wait_for_function("performance.getEntriesByType('resource').some(e=>e.name.includes('/api/v2/cmdb/system/interface'))")
+    if case=='cookie-only':page.evaluate("document.cookie='ccsrftoken=sample'")
+    page.evaluate("""() => {
+        document.querySelector('button').focus();
+        window.lab={calls:[],sockets:0,changes:0};
+        new MutationObserver(ms=>lab.changes+=ms.length).observe(document,{subtree:true,childList:true,attributes:true});
+        window.fetch=(url,opts)=>{
+          lab.calls.push([String(url),opts.method||'GET',opts.mode,opts.redirect]);
+          return new Promise((ok,fail)=>{lab.reply=ok;lab.fail=fail});
+        };
+        window.WebSocket=class extends EventTarget {constructor(){super();lab.sockets++;this.readyState=0}};
+    }""")
+    page.evaluate(body)
+    if case=='double-launch':page.evaluate(body)
+    state=lambda:page.evaluate("""() => [lab.changes,lab.sockets,!!document.querySelector('#fg-magic-tools-v030'),
+                                      document.activeElement.textContent==='Original']""")
+    assert state()==[0,0,False,True],case
+    calls=page.evaluate("lab.calls")
+    if case in unrelated:
+        assert calls==[],(case,calls)
+    else:
+        assert calls==[['https://lab.invalid:8443/api/v2/monitor/system/status','GET','same-origin','error']],(case,calls)
+        reply=dict(version='v7.6.9',status='success',results=dict(model_name='FortiGate-VM64',hostname='LAB'))
+        if case=='missing':reply['results']=None
+        if case=='generic-json':reply['results']={'hostname':'LAB'}
+        if case=='not-fortigate':reply['results']['model_name']='FortiManager'
+        if case=='vm-serial':
+            reply['serial']='FGVM000000000000'
+            del reply['results']['model_name']
+        if case=='pagehide':page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        if case=='scope-changed':page.evaluate("history.replaceState(null,'','?vdom=other')")
+        if case=='login-during-start':page.evaluate("history.replaceState(null,'','/login')")
+        if case=='network-error':page.evaluate("lab.fail(new TypeError('connection failed'))")
+        else:
+            code=int(case[-3:]) if case.startswith('status') else 200
+            data='<html>Login</html>' if case=='html' else json.dumps(reply)
+            page.evaluate("([s,code])=>lab.reply(new Response(s,{status:code}))",[data,code])
+        page.wait_for_function("!document[Symbol.for('fg-magic-tools-v030')]")
+    if case in accepted:
+        expect(page.locator('nav .page')).to_have_count(6)
+        assert page.evaluate('lab.sockets')==1 and page.evaluate('lab.calls')==calls
+    else:
+        assert state()==[0,0,False,True],case
+    assert not errors,errors
+    page.close()
+    print('PASS launch',case,flush=True)
+
 class Lab:
     def __init__(self,browser,version='v7.6.9',build=3752,mode='normal',width=1340):
         self.version,self.build,self.mode=version,build,mode
@@ -107,7 +190,7 @@ class Lab:
         if u.path=='/ng/system':
             old='<nu-nav-entry></nu-nav-entry><div id="ng1-app"></div>' if self.version.startswith('v7.2') else ''
             return route.fulfill(status=200,headers={'Content-Security-Policy':strict} if self.version.startswith('v7.6') else {},
-                    content_type='text/html',body='<!doctype html><body><h1 style="color:navy">FortiGate test</h1>'+old+'</body>')
+                    content_type='text/html',body='<!doctype html><title>FortiGate - Lab</title><body><h1 style="color:navy">FortiGate test</h1>'+old+'</body>')
         if u.path=='/favicon.ico':return route.fulfill(status=204)
         assert u.path.startswith('/api/v2/'),u.path
         path=u.path[8:]
@@ -131,13 +214,10 @@ class Lab:
             return send({})
         if path=='monitor/system/status':
             if self.mode in prompt_cases:
-                result={'hostname':'TEST'}
+                result={'hostname':'TEST','model_name':'FortiGate'}
                 if self.mode in ('prompt-multi','prompt-root'):result['vdom_mode']='multi-vdom'
                 return send(result,vdom='blue' if self.mode=='prompt-missing' else 'root')
-            if self.mode=='status403':return route.fulfill(status=403,json={'status':'error'})
-            if self.mode=='html':return route.fulfill(body='<html>Sign in</html>',content_type='text/html')
-            if self.mode=='missing':return send(None)
-            return send({} if self.mode=='nohost' else dict(hostname='TEST',model_name='FortiGate',model_number='Lab',opmode='NAT',timezone='UTC'))
+            return send({'model_name':'FortiGate'} if self.mode=='nohost' else dict(hostname='TEST',model_name='FortiGate',model_number='Lab',opmode='NAT',timezone='UTC'))
         if path.startswith('cmdb/firewall/local-in-policy'):
             v='6' if path.endswith('6') else '4'
             if self.mode=='v6-only' and v=='4':return send([])
@@ -265,9 +345,8 @@ def scenario(b,mode):
             expect(p.locator('dialog .cmd .good')).to_have_count(4)
             assert warning not in p.locator('dialog').inner_text()
         assert not l.writes
-    elif mode in ('missing','html','status403','nohost'):
-        if mode!='nohost':expect(p.locator('.notice.error')).to_be_visible()
-        else:expect(p.locator('.device')).to_contain_text('7.6.9')
+    elif mode=='nohost':
+        expect(p.locator('.device')).to_contain_text('7.6.9')
         l.goto('Firewall policy');expect(p.locator('table')).to_contain_text('Policy A')
     elif mode=='wrong':
         l.goto('Firewall policy');expect(p.locator('.error')).to_contain_text('mismatch')
@@ -471,7 +550,8 @@ if __name__=='__main__':
     with sync_playwright() as api:
         b=api.chromium.launch(**launch)
         print('Chromium',b.version,flush=True)
+        for case in unrelated+rejected+accepted:launch_check(b,case)
         for ver,build in [('v7.2.6',1575),('v7.4.4',2662),('v7.6.8',3744),('v7.6.9',3752)]:smoke(b,ver,build)
         for case in prompt_cases:scenario(b,case)
-        for case in ['dial-display','dial-phase1','dial-phase2','dial-reuse','missing','html','status403','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted']:scenario(b,case)
+        for case in ['dial-display','dial-phase1','dial-phase2','dial-reuse','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted']:scenario(b,case)
         b.close()
