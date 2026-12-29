@@ -7,11 +7,14 @@ export const scopeOK = (v) =>
   /^[\p{L}\p{N}_. -]{1,79}$/u.test(v) &&
   v === v.trim() &&
   v.toLowerCase() !== 'global';
-export function readCookie(raw) {
-  const matches = raw
+// Older builds name the cookie ccsrftoken. FortiOS 7.6.3 is reported to use ccsrf_token_<port>_<hash>.
+export function readCookie(raw, port = '') {
+  let matches = raw
     .split(';')
     .map((p) => p.trim())
-    .filter((p) => /^ccsrftoken[\w-]*=/.test(p));
+    .filter((p) => /^ccsrf_?token[\w-]*=/.test(p));
+  // Cookies ignore ports, so two appliances behind one name can both leave a token here.
+  if (matches.length > 1) matches = matches.filter((p) => p.split('=')[0].split('_').includes(port));
   if (matches.length !== 1) throw Error('CSRF cookie unavailable or ambiguous. Operation stopped.');
   let t = matches[0].slice(matches[0].indexOf('=') + 1);
   try {
@@ -58,7 +61,7 @@ export function client({ scope = '', signal, timeout = 12000, report = () => {} 
       if (writing) {
         options.method = 'POST';
         options.headers['Content-Type'] = 'application/json;charset=UTF-8';
-        options.headers['X-Csrftoken'] = readCookie(document.cookie);
+        options.headers['X-Csrftoken'] = readCookie(document.cookie, location.port || '443');
         options.body = JSON.stringify(payload);
       }
       const r = await fetch(u, options);
@@ -90,7 +93,9 @@ export function client({ scope = '', signal, timeout = 12000, report = () => {} 
       return data;
     } catch (e) {
       const message = controller.signal.aborted
-        ? 'Request canceled or timed out.'
+        ? writing
+          ? 'No answer. The device may have applied this change.'
+          : 'Request canceled or timed out.'
         : e instanceof TypeError
           ? 'Network error or login redirect.'
           : e.message;
@@ -143,7 +148,7 @@ export function client({ scope = '', signal, timeout = 12000, report = () => {} 
         }
         seen.add(identity);
       }
-      rows.push(...page);
+      for (const row of page) rows.push(row);
       const total = Number(d.matched_count ?? d.total ?? d.total_count);
       const next = Number(d.next_idx);
       const more =

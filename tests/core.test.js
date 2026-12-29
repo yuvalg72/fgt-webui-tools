@@ -11,7 +11,7 @@ import {
   redact,
   parseOutput,
 } from '../src/cli.js';
-import { phase2, perform, tunnelIdentity } from '../src/vpn.js';
+import { assess, phase2, perform, tunnelIdentity } from '../src/vpn.js';
 globalThis.location = new URL('https://lab.invalid:10443/');
 globalThis.document = { cookie: 'ccsrftoken="lab"' };
 const answer = (data, code = 200) => new Response(JSON.stringify(data), { status: code });
@@ -26,6 +26,15 @@ test('handle quoted and URL-encoded tokens, fail closed on ambiguity', () => {
   assert.equal(readCookie('ccsrftoken=A=B'), 'A=B');
   for (const s of ['', 'ccsrftoken=', 'x=1', 'ccsrftoken=%0A', 'ccsrftoken=a;ccsrftoken_x=b'])
     assert.throws(() => readCookie(s));
+});
+test('accept both CSRF cookie names and pick this port when several appliances share a name', () => {
+  assert.equal(readCookie('ccsrf_token_443_ab12=%22N%22', '443'), 'N');
+  const shared = 'ccsrf_token_443_ab=A; ccsrf_token_10443_cd=B';
+  assert.equal(readCookie(shared, '10443'), 'B');
+  assert.equal(readCookie(shared, '443'), 'A');
+  assert.throws(() => readCookie(shared, '8443'));
+  assert.throws(() => readCookie('ccsrf_token_443_a=A; ccsrf_token_443_b=B', '443'));
+  assert.throws(() => readCookie('my_ccsrf_token=A', '443'));
 });
 test('page limits and observed VDOM', async () => {
   const offsets = [];
@@ -103,6 +112,29 @@ test('prompt, commands, redactions and parsers', () => {
     )[0].State,
     'REACHABLE',
   );
+});
+test('hide ESP keys and complete PEM blocks while keeping the surrounding facts', () => {
+  const key = '914dc5d092667ed436ea7f6efb867976';
+  const text = redact(
+    [
+      'spi: 01e54b14',
+      'enc:  aes-cb  ' + key,
+      'auth: sha1  a81b019d4cdfda32ce51e6b01d0b1ea42a74adce',
+      'enc: des 02e9d2aa01bb02cc',
+      'enc: aes-gcm 9f86d081-884c7d65-9a2feaa0',
+      'auth: sha256 0xAB12 cd34 ef56',
+      'set community sample',
+      'set auth-pwd sample',
+      '-----BEGIN ENCRYPTED PRIVATE KEY-----',
+      'MIIFDjBABgkqhkiG9w0BBQ0w',
+      '-----END ENCRYPTED PRIVATE KEY-----',
+      'set passphrase sample',
+      'set keylife 86400',
+    ].join('\n'),
+  );
+  assert.ok(!/914dc5|a81b01|02e9d2|MIIF|sample|9f86|cd34/.test(text), text);
+  for (const kept of ['spi: 01e54b14', 'enc:  aes-cb  [key hidden]', 'sha1', 'set keylife 86400'])
+    assert.ok(text.includes(kept), kept);
 });
 class FakeSocket extends EventTarget {
   static list = [];
@@ -182,6 +214,54 @@ test('closing details cancels only its queued reads and does not interrupt an in
   assert.deepEqual(ws.sent, ['get vpn ipsec stats crypto']);
   assert.equal(ws.readyState, 1);
   q.dispose();
+});
+test('large fragmented output completes without rescanning every earlier frame', async () => {
+  const q = new ConsoleQueue({ hostname: 'LAB', timeout: 8000 });
+  const read = q.run('get system global');
+  await wait(20);
+  const ws = FakeSocket.list.at(-1);
+  const chunk = 'label: LAB # not a prompt here\n'.repeat(120);
+  const started = performance.now();
+  for (let i = 0; i < 500; i++) ws.recv(chunk);
+  ws.recv('last: line\nLAB # ');
+  const { body } = await read;
+  assert.ok(body.endsWith('last: line'));
+  assert.equal(body.split('\n').length, 500 * 120 + 1);
+  assert.ok(performance.now() - started < 1200);
+  q.dispose();
+});
+test('a prompt for another domain inside output does not end a command or change scope', async () => {
+  const q = new ConsoleQueue({ hostname: 'LAB', scope: 'blue', timeout: 400 });
+  const read = q.run('get vpn ipsec stats crypto');
+  await wait(20);
+  const ws = FakeSocket.list.at(-1);
+  ws.recv('sha256: 1 2\nLAB (red) # ');
+  ws.recv('\nsha384: 3 4\nLAB (blue) # ');
+  assert.match((await read).body, /sha256: 1 2[^]*sha384: 3 4/);
+  assert.equal(q.hint.domain, 'blue');
+  q.dispose();
+});
+test('a write without an answer is reported as an unknown outcome and is sent once', async () => {
+  let posts = 0;
+  globalThis.fetch = async (u, { signal }) => {
+    posts++;
+    return new Promise((_, rej) => signal.addEventListener('abort', () => rej(Error('aborted'))));
+  };
+  await assert.rejects(
+    client({ scope: 'blue', timeout: 20 }).request('monitor/vpn/ipsec/tunnel_down', {}, {}),
+    /may have applied/,
+  );
+  assert.equal(posts, 1);
+  const [ctx] = operation([r], [r]);
+  const { request } = ctx.api;
+  ctx.api.request = async (path, ...rest) => {
+    if (path.endsWith('tunnel_down')) throw Error('No answer.');
+    return request(path, ...rest);
+  };
+  await assert.rejects(
+    perform(ctx, r, p, 'phase2'),
+    /No Up request was sent. The selector may be down/,
+  );
 });
 test('block unlisted commands and wrong CLI scope', async () => {
   const q = new ConsoleQueue({ scope: 'red', timeout: 100 });
@@ -451,4 +531,24 @@ test('launch rejects failed and generic API responses', () => {
     { results: { model_name: ['FortiGate'] } },
   ])
     assert.equal(fortiGateStatus({ ...valid, ...update }), false);
+});
+
+test('tunnel findings state only what the inventory supports', () => {
+  const up = { p2name: 'A', status: 'up' },
+    down = { p2name: 'B', status: 'down' };
+  const say = (row, id = {}) =>
+    assess({ connection_count: 1, proxyid: [up], ...row }, id).map((x) => x[0]);
+  const io = (incoming_bytes, outgoing_bytes) => ({ incoming_bytes, outgoing_bytes });
+  assert.match(say({ connection_count: 0 })[0], /Phase 1 is not connected/);
+  assert.match(say({ connection_count: null })[0], /Undetermined/);
+  assert.match(say({ proxyid: null })[0], /Undetermined/);
+  assert.match(say({ proxyid: [] })[0], /no selector/);
+  assert.deepEqual(say({ proxyid: [down], ...io(0, 9) }).length, 1);
+  assert.match(say({ proxyid: [down] })[0], /every selector is down/);
+  assert.match(say({ proxyid: [up, down], ...io(1, 1) })[0], /Some selectors are down · B/);
+  assert.match(say(io(0, 9))[0], /none has returned/);
+  assert.match(say(io(9, 0))[0], /none is sent/);
+  assert.match(say(io(0, 0))[0], /no traffic counted/);
+  assert.match(say(io(1, 2))[0], /both directions/);
+  assert.deepEqual(say({}, { aggregate: true }), []);
 });

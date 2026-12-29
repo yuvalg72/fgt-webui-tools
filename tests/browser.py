@@ -21,6 +21,8 @@ crypto = ['get vpn ipsec stats crypto']
 branch = ['show vpn ipsec phase1-interface Branch','get vpn ike gateway Branch',
           'get vpn ipsec tunnel name Branch','show vpn ipsec phase2-interface Office']
 
+sessions = (root/'tests/fixtures/sessions.txt').read_text()
+
 prompt_cases = ['prompt-off', 'prompt-default', 'prompt-multi', 'prompt-split',
                 'prompt-missing', 'prompt-different', 'prompt-root']
 
@@ -49,6 +51,12 @@ def credits(page,desktop=True):
             assert rect['y']>=box['y']+box['height'] and rect['x']<page.locator('.work').bounding_box()['x']
             if i==0:box=rect
     if desktop:assert links.first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')>links.last.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')
+def until(page,expression):
+    # wait_for_function polls with eval, which the strict page policy blocks.
+    for _ in range(100):
+        if page.evaluate(expression):return
+        page.wait_for_timeout(20)
+    raise AssertionError('Timed out: '+expression)
 def shot(page,name):
     if capture:
         Path(capture).mkdir(parents=True,exist_ok=True)
@@ -127,9 +135,9 @@ def launch_check(browser,case):
             code=int(case[-3:]) if case.startswith('status') else 200
             data='<html>Login</html>' if case=='html' else json.dumps(reply)
             page.evaluate("([s,code])=>lab.reply(new Response(s,{status:code}))",[data,code])
-        page.wait_for_function("!document[Symbol.for('fg-magic-tools-v030')]")
+        until(page,"!document[Symbol.for('fg-magic-tools-v030')]")
     if case in accepted:
-        expect(page.locator('nav .page')).to_have_count(6)
+        expect(page.locator('nav .page')).to_have_count(7)
         assert page.evaluate('lab.sockets')==1 and page.evaluate('lab.calls')==calls
     else:
         assert state()==[0,0,False,True],case
@@ -152,6 +160,7 @@ class Lab:
         suffix=' (blue)'
         if mode in prompt_cases:
             suffix={'prompt-different':' (other)','prompt-root':' (root)'}.get(mode,'')
+        p.add_init_script('window.labSessions='+json.dumps(sessions))
         p.add_init_script('window.labPrompt='+json.dumps('TEST'+suffix+' # '))
         p.add_init_script("""window.wsLab=[];
         window.WebSocket=class extends EventTarget{
@@ -171,6 +180,16 @@ class Lab:
            if(cmd.includes('phase1-interface'))data='config vpn ipsec phase1-interface\\n    edit '+cmd.split(' ').at(-1)+'\\n    next\\nend';
            if(cmd.includes('ike gateway'))data='name: '+cmd.split(' ').at(-1)+'\\nstatus: established';
            if(cmd.includes('phase2'))data='set phase1name Branch\\nset psksecret ENC hidden';
+           if(cmd==='get router info bgp summary')data='BGP router identifier 192.0.2.1, local AS number 64500\\nNeighbor        V         AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd\\n192.0.2.9       4      64501    1201    1199       12    0    0 02:10:11       14\\n192.0.2.10      4      64502       0       0        0    0    0    never Active';
+           if(cmd.startsWith('diagnose sys session filter')){
+             data='';
+             const [,key,value]=/filter (src|dst) (.+)/.exec(cmd)||[];
+             if(key && window.mode!=='tools-denied')this.filter=[key==='src'?'source ip':'dest ip',value];
+             if(cmd==='diagnose sys session filter')data='session filter:\\n\\tvd: any\\n\\tsource ip: any\\n'.replace('\\tsource ip: any\\n',this.filter?'\\t'+this.filter[0]+': '+this.filter[1]+'-'+this.filter[1]+'\\n':'\\tsource ip: any\\n');
+           }
+           if(window.mode==='tools-rejected' && cmd.includes('filter dst'))data='Command fail. Return code -37';
+           if(cmd==='diagnose sys session list')data=window.labSessions;
+           if(cmd.startsWith('execute traceroute'))return;
            if(cmd.includes('crypto'))data='sha384: 20 40';
            setTimeout(()=>{this.emit(new TextEncoder().encode(cmd+'\\0'+data+'\\r\\nTE').buffer);
              this.emit(new Blob([window.labPrompt.slice(2)]));},14)}
@@ -184,7 +203,7 @@ class Lab:
             self.page.evaluate(body)
         else:
             self.page.evaluate('s=>{ location.href=s; }',url)
-        expect(self.page.locator('nav .page')).to_have_count(6)
+        expect(self.page.locator('nav .page')).to_have_count(7)
     def route(self,route):
         u=urlsplit(route.request.url)
         assert u.hostname=='lab.invalid',u.hostname
@@ -211,7 +230,7 @@ class Lab:
             if path=='monitor/vpn/ike/clear':self.connections=0
             if self.mode=='phase2-rejected' and path.endswith('tunnel_up'):
                 return route.fulfill(status=403,json={'status':'error'})
-            if self.mode!='unchanged':self.selector='up' if path.endswith('tunnel_up') else 'down'
+            if self.mode not in ('unchanged','leave-reset'):self.selector='up' if path.endswith('tunnel_up') else 'down'
             return send({})
         if path=='monitor/system/status':
             if self.mode in prompt_cases:
@@ -232,7 +251,7 @@ class Lab:
         if path=='cmdb/firewall/policy':
             if self.mode=='wrong':return send([{'name':'wrongdomain'}],vdom='red')
             start=int(q.get('start',['0'])[0])
-            row=dict(name='Policy A',policyid=54,status='enable',srcintf=[{'name':'ghost'}],action='accept',comments='<b>literal</b>',custom='second column')
+            row=dict(name='Policy A',policyid=54,status='enable',srcintf=[{'name':'ghost'}],action='accept',comments='<b>literal</b>',custom='second column',psksecret='HUNTER')
             if start:return send([{**row,'name':'Policy B','policyid':56}],limit_reached=False)
             return send([row],limit_reached=True,next_idx=1)
         if path=='monitor/vpn/ipsec':
@@ -253,6 +272,9 @@ class Lab:
                     dict(p2name='Office',p2serial=4,status=self.selector,proxy_src=[dict(subnet='10.1.0.0/24')],proxy_dst=[dict(subnet='10.2.0.0/24')])]),
                 dict(name='Empty',connection_count=0,proxyid=[]),
                 dict(name='Partial',rgwy='192.0.2.9')],vdom=None if self.mode=='novdom' else scope)
+        if path=='cmdb/system/interface':
+            if self.mode=='tools-denied':return route.fulfill(status=403,json={'status':'error'})
+            return send([dict(name='wan1'),dict(name='Branch')])
         raise AssertionError(path)
     def goto(self,name):
         self.page.get_by_role('button',name=name,exact=True).click()
@@ -292,12 +314,22 @@ def smoke(b,version,build):
     p.get_by_role('button',name='Columns',exact=True).click()
     p.get_by_label('custom',exact=True).check()
     expect(p.locator('table')).to_contain_text('second column')
+    p.get_by_label('psksecret',exact=True).check()
+    expect(p.locator('table')).to_contain_text('[hidden]')
+    assert 'HUNTER' not in p.locator('.content').inner_text()
     p.get_by_placeholder('Filter rows').fill('Policy B')
     expect(p.locator('tbody tr')).to_have_count(1)
     p.get_by_label('VDOM',exact=True).fill('red')
     p.get_by_role('button',name='Apply').click()
     expect(p.locator('table')).to_contain_text('Policy B')
     assert lab.calls[-1][2]=='red'
+    lab.goto('CLI tools')
+    expect(p.locator('.tool')).to_have_count(9)
+    assert p.evaluate('wsLab.length')==3,'Opening the tool list must not run a command'
+    p.get_by_role('button',name='SD-WAN',exact=True).click()
+    expect(p.locator('.tool').nth(2)).to_contain_text('sdwan service4' if version!='v7.2.6' else 'sdwan service',use_inner_text=True)
+    if version=='v7.2.6':expect(p.locator('.tool').nth(2)).not_to_contain_text('service4')
+    if build==3752:shot(p,'tools')
     lab.goto('IPsec tunnels')
     automatic(p,crypto)
     expect(p.locator('table').first).to_contain_text('No selectors')
@@ -319,7 +351,7 @@ def smoke(b,version,build):
     assert p.locator('h1').get_attribute('style')=='color:navy'
     assert not lab.writes and all(c[2] in ('blue','red') for c in lab.calls)
     lab.done()
-    print('PASS',version,build,'six views · paging · VDOM · automatic CLI · credits · remount',flush=True)
+    print('PASS',version,build,'seven views · paging · VDOM · automatic CLI · credits · remount',flush=True)
 
 def scenario(b,mode):
     l=Lab(b,mode=mode,width=390 if mode=='mobile' else 1280);p=l.page
@@ -372,7 +404,7 @@ def scenario(b,mode):
         p.get_by_label('VDOM',exact=True).fill('blue')
         assert not p.locator('.content').evaluate('e=>e.inert')
     elif mode=='slow-abort':
-        p.wait_for_function('wsLab[0]?.sent.length===1')
+        until(p,'wsLab[0]?.sent.length===1')
         l.goto('NTP info')
         automatic(p,ntp)
         expect(p.locator('.content')).to_contain_text('ntp.example')
@@ -408,7 +440,7 @@ def scenario(b,mode):
         l.goto('IPsec tunnels')
         automatic(p,crypto)
         p.get_by_role('button',name='Details').first.click()
-        p.wait_for_function('wsLab.at(-1).sent.length===2')
+        until(p,'wsLab.at(-1).sent.length===2')
         l.goto('Close')
         assert p.evaluate('wsLab.at(-1).readyState')==3
         assert p.evaluate('wsLab.at(-1).sent')==crypto+branch[:1]
@@ -466,6 +498,145 @@ def scenario(b,mode):
                 assert l.writes==[('monitor/vpn/ipsec/tunnel_'+step,'blue',expected,'test-value') for step in ('down','up')]
             else:
                 assert l.writes==[('monitor/vpn/ike/clear','blue',{'mkey':'LabHub_1'},'test-value')]
+    elif mode=='report':
+        l.goto('Firewall policy')
+        expect(p.locator('table')).to_contain_text('Policy B')
+        l.goto('Report')
+        box=p.get_by_label('Report preview')
+        expect(box).to_have_value(re.compile('# FG-Magic report · Firewall policy'))
+        for secret in ('Policy A','Policy B','ghost','literal','blue'):
+            assert secret not in box.input_value(),secret
+        assert box.input_value().count('name-')==2
+        with p.expect_download() as saved:l.goto('Save file')
+        assert saved.value.suggested_filename=='fg-magic-report.md'
+        assert Path(saved.value.path()).read_text(encoding='utf-8')==box.input_value()
+        l.goto('Close')
+        l.goto('IPsec tunnels')
+        automatic(p,crypto)
+        l.goto('Report')
+        assert 'sha384' not in box.input_value()
+        p.get_by_label('Include CLI output').check()
+        expect(box).to_have_value(re.compile('sha384: 20 40'))
+        assert '| profile-session-1 | public-ip-1 | Up | Up, phase-2-1 |' in box.input_value()
+        for secret in ('Branch','192.0.2.7','Office'):assert secret not in box.input_value(),secret
+        shot(p,'report')
+        p.keyboard.press('Escape')
+        expect(p.locator('dialog')).to_have_count(0)
+        expect(p.locator('.frame')).to_be_visible()
+    elif mode=='tools':
+        l.goto('CLI tools')
+        find=p.get_by_label('Find a tool or command')
+        item=lambda name:p.locator('.tool').filter(has_text=name)
+        sent=lambda:p.evaluate('wsLab.slice(1).flatMap(ws=>ws.sent)')
+        find.fill('bgp summary')
+        expect(p.locator('.tool')).to_have_count(1)
+        item('BGP summary').get_by_role('button',name='Run').click()
+        expect(p.locator('tbody tr')).to_have_count(2)
+        expect(p.locator('tbody tr').last).to_contain_text('Active')
+        find.fill('which route')
+        box=p.get_by_label('IPv4 address',exact=True)
+        for bad in ('','10.0.0.256','10.0.0.1 | grep','example.com','10.0.0.1/24'):
+            box.fill(bad)
+            box.press('Enter')
+        assert sent()==['get router info bgp summary']
+        box.fill('198.51.100.7')
+        box.press('Enter')
+        expect(p.locator('.cmd .good')).to_have_count(1)
+        assert sent()[1:]==['get router info routing-table details 198.51.100.7']
+        find.fill('port errors')
+        name=p.get_by_label('Interface or tunnel name')
+        assert name.evaluate("e=>[...e.list.options].map(o=>o.value)")==['wan1','Branch']
+        find.fill('find sessions')
+        p.get_by_label('Port',exact=True).fill('443')
+        item('Find sessions').get_by_role('button',name='Run').click()
+        assert len(sent())==2,'A port alone would match too much of the table'
+        p.get_by_label('Destination IPv4').fill('198.51.100.20')
+        item('Find sessions').get_by_role('button',name='Run').click()
+        expect(p.locator('.cmd .good')).to_have_count(5)
+        for value in ('10.1.1.5:51000','198.51.100.20:443','203.0.113.4:51000','TCP','42'):
+            expect(p.locator('tbody tr').first).to_contain_text(value)
+        f='diagnose sys session filter'
+        expect(p.locator('details').filter(has_text='Steps')).not_to_have_attribute('open','')
+        assert p.locator('.tool .cmd code').first.inner_text()=='diagnose sys session list'
+        l.goto('Report')
+        box=p.get_by_label('Report preview')
+        assert box.input_value().count('\n## ')==2,'Only tools that ran belong in the report'
+        for secret in ('10.1.1.5','198.51.100.20','203.0.113.4'):assert secret not in box.input_value(),secret
+        l.goto('Close')
+        assert sent()[2:]==[f+' clear',f+' dst 198.51.100.20',f+' dport 443',f,'diagnose sys session list']
+        if capture:p.locator('.frame').screenshot(path=str(Path(capture)/'cli-tools.png'))
+        find.fill('trace')
+        p.get_by_label('IPv4 address or host name').fill('example.com')
+        l.goto('Run')
+        until(p,"wsLab.at(-1).sent.at(-1)==='execute traceroute example.com'")
+        find.fill('conserve mode')
+        l.goto('Run')
+        expect(p.locator('.cmd .good')).to_have_count(1)
+        assert p.evaluate('wsLab.at(-2).readyState')==3,'A new command must end the unfinished one'
+        find.fill('')
+        names=p.locator('.tabs button').all_inner_texts()
+        for name in names:
+            p.get_by_role('button',name=name,exact=True).click()
+            assert p.locator('.frame').evaluate('e=>e.scrollWidth<=e.clientWidth+1'),name
+    elif mode=='tools-scope':
+        l.goto('CLI tools')
+        p.get_by_label('VDOM',exact=True).fill('red')
+        p.get_by_role('button',name='Apply').click()
+        find=p.get_by_label('Find a tool or command')
+        find.fill('which route')
+        p.get_by_label('IPv4 address',exact=True).fill('198.51.100.7')
+        l.goto('Run')
+        expect(p.locator('.tool .error')).to_contain_text('CLI context')
+        assert p.evaluate('wsLab.at(-1).sent')==[]
+        find.fill('conserve mode')
+        l.goto('Run')
+        expect(p.locator('.cmd .good')).to_have_count(1)
+    elif mode=='tools-denied':
+        # The device ignores the filter here. The tool must not list every session.
+        l.goto('CLI tools')
+        p.get_by_label('Find a tool or command').fill('find sessions')
+        p.get_by_label('Source IPv4').fill('10.1.1.5')
+        l.goto('Run')
+        expect(p.locator('.tool .error')).to_contain_text('Sessions were not listed')
+        expect(p.locator('.tool details[open]')).to_have_count(1)
+        assert 'diagnose sys session list' not in p.evaluate('wsLab.at(-1).sent')
+    elif mode=='tools-rejected':
+        # One address is accepted and the other is not. A wider search would mislead.
+        l.goto('CLI tools')
+        p.get_by_label('Find a tool or command').fill('find sessions')
+        p.get_by_label('Source IPv4').fill('10.1.1.5')
+        p.get_by_label('Destination IPv4').fill('198.51.100.20')
+        l.goto('Run')
+        expect(p.locator('.tool .error')).to_contain_text('The search stopped')
+        expect(p.locator('.cmd span')).to_have_text(['Skipped','Received','Received','Rejected','Skipped'])
+        assert p.evaluate('wsLab.at(-1).sent.length')==3
+    elif mode=='leave-reset':
+        # The selector never reports Down, so the tool is still waiting when the operator leaves.
+        l.goto('IPsec tunnels')
+        p.get_by_role('button',name='Details').first.click()
+        l.goto('Reset Phase 2')
+        l.goto('Confirm reset phase 2')
+        expect(p.locator('.banner')).to_contain_text('Waiting for Down')
+        asked=[]
+        p.once('dialog',lambda d:(asked.append(d.type),d.dismiss()))
+        p.evaluate('setTimeout(()=>location.reload())')
+        expect(p.locator('.banner')).to_contain_text('Down was not verified')
+        assert asked==['beforeunload'],asked
+        assert [w[0] for w in l.writes]==['monitor/vpn/ipsec/tunnel_down']
+        p.evaluate("lab=dispatchEvent(new Event('beforeunload',{cancelable:true}))")
+        assert p.evaluate('lab'),'The warning must end with the operation'
+    elif mode in ('token-new','token-shared'):
+        name='ccsrf_token_10443_ab12'
+        p.context.clear_cookies()
+        jar=[dict(name=name,value='%22new-value%22',url='https://lab.invalid:10443')]
+        if mode=='token-shared':jar.append(dict(name='ccsrf_token_443_cd34',value='%22other%22',url='https://lab.invalid:10443'))
+        p.context.add_cookies(jar)
+        l.goto('IPsec tunnels')
+        p.get_by_role('button',name='Details').first.click()
+        l.goto('Bring down')
+        l.goto('Confirm bring down')
+        expect(p.locator('.banner')).to_contain_text('Verified current')
+        assert [w[3] for w in l.writes]==['new-value'],l.writes
     elif mode=='badshape':
         l.goto('IPsec tunnels');expect(p.locator('.error')).to_contain_text('list of records')
     else:
@@ -508,6 +679,7 @@ def scenario(b,mode):
         elif mode=='phase2':
             expect(p.locator('dialog .cmd .good')).to_have_count(4)
             expect(p.locator('dialog pre').last).to_be_visible()
+            expect(p.locator('dialog .ok')).to_contain_text('Both phases are up')
             expect(p.locator('dialog pre').last).to_contain_text('sensitive line hidden')
             assert 'ENC hidden' not in p.locator('dialog').inner_text()
             assert p.evaluate('wsLab.at(-1).sent')==crypto+branch
@@ -544,18 +716,21 @@ def scenario(b,mode):
                     expect(p.locator('section').first).to_contain_text('Operations are locked')
                 if mode not in ('no-token','changed-device','changed-tunnel'):
                     assert l.writes==[('monitor/vpn/ipsec/tunnel_down','blue',{'p1name':'Branch','p2name':'Office','p2serial':4},'test-value')],l.writes
-    if mode not in ('dial-phase1','dial-phase2','reset-phase1','reset-phase2','phase2-rejected','unchanged','accepted','forbidden','rejected'):assert not l.writes
+    if mode not in ('token-new','token-shared','leave-reset','dial-phase1','dial-phase2','reset-phase1','reset-phase2','phase2-rejected','unchanged','accepted','forbidden','rejected'):assert not l.writes
     l.done();print('PASS',mode,flush=True)
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser', choices=['chromium', 'firefox'], default='chromium')
-    engine = parser.parse_args().browser
+    parser.add_argument('--group', choices=['launch', 'views', 'scope', 'actions'])
+    options = parser.parse_args()
+    engine = options.browser
+    run = lambda name: options.group in (None, name)
     with sync_playwright() as api:
         b = api.firefox.launch(headless=True) if engine == 'firefox' else api.chromium.launch(**launch)
         print(engine.capitalize(), b.version, flush=True)
-        for case in unrelated+rejected+accepted:launch_check(b,case)
-        for ver,build in [('v7.2.6',1575),('v7.4.4',2662),('v7.6.8',3744),('v7.6.9',3752)]:smoke(b,ver,build)
-        for case in prompt_cases:scenario(b,case)
-        for case in ['dial-display','dial-phase1','dial-phase2','dial-reuse','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted']:scenario(b,case)
+        for case in unrelated+rejected+accepted if run('launch') else []:launch_check(b,case)
+        for ver,build in [('v7.2.6',1575),('v7.4.4',2662),('v7.6.8',3744),('v7.6.9',3752)] if run('views') else []:smoke(b,ver,build)
+        for case in prompt_cases if run('scope') else []:scenario(b,case)
+        for case in ['dial-display','dial-phase1','dial-phase2','dial-reuse','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','report','tools','tools-scope','tools-denied','tools-rejected','token-new','token-shared','leave-reset','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted'] if run('actions') else []:scenario(b,case)
         b.close()

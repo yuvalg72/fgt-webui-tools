@@ -142,6 +142,58 @@ export function tunnelIdentity(r, parents = new Map()) {
     index: dialup && indexed ? String(r.dialup_index) : '',
   };
 }
+// Conclusions use only the inventory row. Each one names what was observed and what to check next.
+export function assess(r, id) {
+  if (id.aggregate) return [];
+  const phase1 = count(r.connection_count);
+  if (phase1 === 'Unknown' || !Array.isArray(r.proxyid))
+    return [['Undetermined. The inventory did not report both phases.', 'warn']];
+  if (phase1 === 'Down')
+    return [
+      [
+        'Phase 1 is not connected. Check that the peer is reachable, then compare IKE version, proposals and authentication on both sides.',
+        'error',
+      ],
+    ];
+  const selectors = list(r.proxyid);
+  const down = selectors.filter((p) => p.status === 'down');
+  const found = [];
+  if (!selectors.length) found.push(['Phase 1 is connected but no selector was reported.', 'warn']);
+  else if (down.length === selectors.length)
+    found.push([
+      'Phase 1 is connected but every selector is down. Compare selectors, Phase 2 proposals and PFS with the peer.',
+      'error',
+    ]);
+  else if (down.length)
+    found.push([
+      'Some selectors are down · ' +
+        down.map((p) => display(p.p2name)).join(', ') +
+        '. Compare them with the peer.',
+      'warn',
+    ]);
+  if (down.length === selectors.length || r.incoming_bytes == null || r.outgoing_bytes == null)
+    return found;
+  const inbound = Number(r.incoming_bytes),
+    outbound = Number(r.outgoing_bytes);
+  if (outbound > 0 && inbound === 0)
+    found.push([
+      'Traffic is sent but none has returned. Check the remote route and policy, and whether ESP or UDP 4500 is filtered.',
+      'warn',
+    ]);
+  else if (inbound > 0 && outbound === 0)
+    found.push([
+      'Traffic arrives but none is sent. Check the local route and policy toward the peer.',
+      'warn',
+    ]);
+  else if (inbound === 0 && outbound === 0)
+    found.push([
+      'Connected with no traffic counted. Check the local route and policy, or send a test packet.',
+      'warn',
+    ]);
+  return found.length
+    ? found
+    : [['Both phases are up and traffic was counted in both directions.', 'ok']];
+}
 function parentNames(rows) {
   const parents = new Map();
   for (const r of rows) {
@@ -262,7 +314,11 @@ export async function perform(ctx, r, p, action) {
       return false;
     };
     ctx.reportAction?.('Reset Phase 2 · ' + p.p2name + ' · Waiting for Down…', 'info');
-    await send('down');
+    try {
+      await send('down');
+    } catch (e) {
+      throw Error(e.message + ' No Up request was sent. The selector may be down.');
+    }
     let down = false;
     try {
       down = await observe('down');
@@ -450,6 +506,7 @@ function tunnelDetails(ctx, snap, r) {
     'drill',
     identityFacts(id),
     id.lock ? note(id.lock) : null,
+    assess(r, id).map(([text, tone]) => note(text, tone)),
     links,
     el(
       'div',
@@ -553,6 +610,17 @@ export function vpn(ctx, panel) {
             if (id.aggregate && k === 'proxyid') return '';
             if (k === 'username') return [id.member, id.endpoint].join(' ');
             if (k === 'proxyid') return phase2(r.proxyid) + ' ' + selectorNames(r);
+            if (k === 'connection_count') return count(r.connection_count);
+            return display(r[k]);
+          },
+          // Comma-separated parts keep each state readable after its name becomes an alias.
+          reportText: (r, k) => {
+            const id = records.get(r);
+            const join = (parts) => [...new Set(parts.filter(Boolean))].join(', ') || '—';
+            if (id.aggregate && ['connection_count', 'proxyid'].includes(k)) return 'Profile only';
+            if (k === 'name') return join([id.profile, id.name]);
+            if (k === 'username') return join([id.member, id.endpoint]);
+            if (k === 'proxyid') return join([phase2(r.proxyid), selectorNames(r)]);
             if (k === 'connection_count') return count(r.connection_count);
             return display(r[k]);
           },

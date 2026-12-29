@@ -1,3 +1,5 @@
+import { filterActive, findTool, listSessions, showFilter } from './catalog.js';
+
 export const commands = {
   system: ['get system status', 'get system global', 'get system settings'],
   arp: ['get system arp', 'diag ip arp list'],
@@ -22,6 +24,7 @@ export function vpnCommand(i, name) {
   return named[i] + ' ' + (name.includes(' ') ? '"' + name + '"' : name);
 }
 function isNamed(cmd) {
+  if (findTool(cmd)?.scoped) return true;
   return named.some(
     (p, i) =>
       cmd.startsWith(p + ' ') && vpnCommand(i, cmd.slice(p.length + 1).replace(/^"|"$/g, '')) === cmd,
@@ -33,16 +36,23 @@ export function clean(s) {
     .replace(/\r\n?/g, '\n')
     .replace(/[\x01-\x08\x0B-\x1F\x7F]/g, '');
 }
+export const secretWord =
+  /\b(?:psksecret\w*|presharedkey|pass(?:word|wd|phrase|code)\w*|private[-_ ]?key|secret|(?:auth|priv)-?(?:pwd|passwd|password)|community|token|api[-_]?key|(?:enc|auth)key|key|sk_[a-z]+|skeyid\w*)\b/i;
+// Tunnel output labels ESP keys only with the algorithm. Keep it and drop the rest of the line.
+const keyMaterial = /^(\s*(?:enc|dec|auth|ah|esp)\s*[:=]\s*[\w-]+)\s+\S.*$/i;
+const longHex = /\b(?:0x)?[\da-f]{32,}\b/gi;
 export function redact(s) {
+  let block = false;
   return s
     .split('\n')
-    .map((line) =>
-      /\b(?:psksecret\w*|password\w*|passwd|private[-_ ]?key|secret|authpwd|privpwd|key|sk_[a-z]+)\b/i.test(
-        line,
-      ) || /\bENC\s+\S+/.test(line)
-        ? '[sensitive line hidden]'
-        : line,
-    )
+    .map((line) => {
+      const inside = block;
+      if (/-----BEGIN [A-Z ]+-----/.test(line)) block = true;
+      if (/-----END [A-Z ]+-----/.test(line)) block = false;
+      if (inside || block || secretWord.test(line) || /\bENC\s+\S+/.test(line))
+        return '[sensitive line hidden]';
+      return line.replace(keyMaterial, '$1  [key hidden]').replace(longHex, '[key hidden]');
+    })
     .join('\n');
 }
 export function prompt(s, hostname) {
@@ -86,7 +96,7 @@ export class ConsoleQueue {
     signal?.addEventListener('abort', () => this.dispose(), { once: true });
   }
   run(command, signal) {
-    if (!allowed.has(command) && !isNamed(command))
+    if (!allowed.has(command) && !isNamed(command) && !findTool(command))
       return Promise.reject(Error('Command is not on the diagnostic list.'));
     const task = this.tail.then(() => this.exchange(command, signal));
     this.tail = task.catch(() => {});
@@ -101,6 +111,7 @@ export class ConsoleQueue {
     const s = this.socket;
     this.socket = null;
     this.hint = null;
+    this.filtered = false;
     if (s && s.readyState < 2) s.close();
   }
   async exchange(cmd, signal) {
@@ -116,6 +127,7 @@ export class ConsoleQueue {
         if (this.socket === ws) {
           this.hint = null;
           this.socket = null;
+          this.filtered = false;
           this.state('Disconnected');
         }
       });
@@ -146,9 +158,12 @@ export class ConsoleQueue {
         if (done || sent) return;
         const context = this.hint?.domain;
         if (isNamed(cmd) && (!this.scope || scopeConflict(this.scope, context, this.vdom.mode)))
-          return finish('CLI context does not confirm this VDOM. Tunnel diagnostics stopped.');
+          return finish('CLI context does not confirm this VDOM. Scoped diagnostics stopped.');
         if (isNamed(cmd) && !this.hint)
-          return finish('CLI prompt was not confirmed. Tunnel diagnostics stopped.');
+          return finish('CLI prompt was not confirmed. Scoped diagnostics stopped.');
+        // The filter is lost with the console session, so check it on this socket every time.
+        if (cmd === listSessions && !this.filtered)
+          return finish('The session filter was not confirmed. Sessions were not listed.');
         text = '';
         sent = true;
         try {
@@ -169,9 +184,13 @@ export class ConsoleQueue {
         text += typeof data === 'string' ? data : decoder.decode(data, { stream: true });
         if (text.length > 2000000)
           return finish('Output exceeded the two-million-character limit. Use the native console.');
+        // Look for a prompt at the end first. Rescanning all output on every frame is quadratic.
+        if (!prompt(clean(text.slice(-1024)), this.hostname)) return;
         const t = clean(text);
         const tail = prompt(t, this.hostname);
         if (!tail) return;
+        // The tool never switches VDOM, so a prompt naming another domain is only output.
+        if (tail.domain && this.hint?.domain && tail.domain !== this.hint.domain) return;
         this.hint = tail;
         if (!sent) {
           send();
@@ -181,6 +200,7 @@ export class ConsoleQueue {
         if (!body) return;
         if (body.startsWith(cmd)) body = body.slice(cmd.length).trim();
         if (!body) body = 'Command completed without output.';
+        if (cmd.startsWith(showFilter)) this.filtered = cmd === showFilter && filterActive(body);
         if (cmd === 'get system status' || cmd === 'get system global') {
           const mode = /^[ \t]*(?:Virtual domain configuration|vdom-mode)[ \t]*:[ \t]*(\S+)/im.exec(
             body,
@@ -202,7 +222,8 @@ export class ConsoleQueue {
       };
       const timer = setTimeout(
         () => finish('CLI timeout. The prompt or transport may differ.'),
-        this.timeout,
+        // Probes wait for each unanswered hop.
+        cmd.startsWith('execute ') ? Math.max(this.timeout, 90000) : this.timeout,
       );
       this.cancel = () => finish('CLI canceled');
       signal?.addEventListener('abort', this.cancel, { once: true });
@@ -223,11 +244,86 @@ const states = {
   64: 'NOARP',
   128: 'PERMANENT',
 };
+const pairs = (line) =>
+  Object.fromEntries([...line.matchAll(/([\w-]+)=(\S+)/g)].map((m) => [m[1], m[2]]));
+function parseSessions(body) {
+  return body
+    .split(/^(?=session info:)/m)
+    .filter((block) => block.startsWith('session info:'))
+    .map((block) => {
+      const all = pairs(block),
+        // The first tuple is the original direction. The last bracket is the translated address.
+        [, from, to, nat] = /dir=org \S+ (\S+?)->([^\s(]+)(?:\(([^)]*)\))?/.exec(block) || [],
+        [, sent] = /org=(\d+)/.exec(block) || [],
+        [, received] = /reply=(\d+)/.exec(block) || [];
+      return {
+        Protocol: { 1: 'ICMP', 6: 'TCP', 17: 'UDP' }[all.proto] || all.proto,
+        Source: from,
+        Destination: to,
+        'Translated to': /^0\.0\.0\.0:0$/.test(nat) ? '' : nat,
+        Policy: all.policy_id,
+        'SD-WAN rule': all.sdwan_service_id,
+        'Bytes sent': sent,
+        'Bytes received': received,
+        'Age (s)': all.duration,
+        'Expires (s)': all.expire,
+      };
+    });
+}
+// Each pattern describes one whole line. Text that does not match stays in the original output.
+const tables = [
+  [
+    /^get router info bgp summary$/,
+    /^(\d+(?:\.\d+){3})\s+\d\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\S+)\s+(\S+)$/,
+    ['Neighbor', 'Remote AS', 'Messages in', 'Messages out', 'Up / down for', 'State / prefixes'],
+  ],
+  [
+    /^diagnose sys top /,
+    /^(\S+)\s+(\d+)\s+([A-Z](?:\s+[<N])?)\s+([\d.]+)\s+([\d.]+)(?:\s+(\d+))?$/,
+    ['Process', 'PID', 'State', 'CPU %', 'Memory %', 'Core'],
+  ],
+  [
+    /^get vpn ipsec tunnel summary$/,
+    /^'(.+)' (\S+)\s+selectors\(total,up\): (\d+)\/(\d+)\s+rx\(pkt,err\): (\d+)\/(\d+)\s+tx\(pkt,err\): (\d+)\/(\d+)$/,
+    [
+      'Tunnel',
+      'Peer',
+      'Selectors',
+      'Selectors up',
+      'Packets in',
+      'Errors in',
+      'Packets out',
+      'Errors out',
+    ],
+  ],
+];
 export function parseOutput(cmd, body) {
+  if (cmd === listSessions) return parseSessions(body);
+  const table = tables.find(([name]) => name.test(cmd));
   const rows = [];
+  let check;
   for (const raw of body.split('\n')) {
     const line = raw.trim();
-    if (commands.system.includes(cmd)) {
+    if (table) {
+      const m = table[1].exec(line);
+      if (m) rows.push(Object.fromEntries(table[2].map((key, i) => [key, m[i + 1]])));
+    } else if (cmd === 'diagnose sys sdwan health-check status') {
+      check = /^Health Check\((.+)\):/.exec(line)?.[1] ?? check;
+      const [, member] = /^Seq\((.+?)\): state\(/.exec(line) || [];
+      const value = Object.fromEntries(
+        [...line.matchAll(/([\w-]+)\(([^()]*)\)/g)].map((m) => [m[1], m[2]]),
+      );
+      if (member)
+        rows.push({
+          'Health check': check,
+          Member: member,
+          State: value.state,
+          Loss: value['packet-loss'],
+          'Latency (ms)': value.latency,
+          'Jitter (ms)': value.jitter,
+          'SLA map': /sla_map=(\S+)/.exec(line)?.[1],
+        });
+    } else if (commands.system.includes(cmd)) {
       const i = line.indexOf(':');
       if (i > 0) rows.push({ Property: line.slice(0, i).trim(), Value: line.slice(i + 1).trim() });
     } else if (cmd === commands.arp[0]) {
@@ -236,7 +332,7 @@ export function parseOutput(cmd, body) {
     } else if (cmd === commands.arp[1]) {
       const ip = line.match(/\b\d+\.\d+\.\d+\.\d+\b/);
       if (ip) {
-        const row = Object.fromEntries([...line.matchAll(/(\w+)=([^\s]+)/g)].map((m) => [m[1], m[2]]));
+        const row = pairs(line);
         rows.push({
           Address: ip[0],
           Interface: row.ifname || row.dev,
