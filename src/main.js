@@ -5,6 +5,7 @@ import { el, button, field, note, details } from './view.js';
 import { system, arp, local, ntp, firewall } from './modules.js';
 import { vpn } from './vpn.js';
 
+// Keep the original singleton key so an older open panel cannot start a second CLI session.
 const id = 'fg-magic-tools-v030';
 async function boot() {
   if (!guiCandidate()) return;

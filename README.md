@@ -1,10 +1,10 @@
-# FG-Magic 0.3.0 · FortiGate WebUI Tools
+# FG-Magic 0.3.5 · FortiGate WebUI Tools
 
 **[FG-Magic by yuvalg72](https://github.com/yuvalg72/fgt-webui-tools)** is a fork of [fwsec/FortiGate WebUI Tools](https://github.com/fwsec/fgt-webui-tools), distributed under the [GNU GPLv3](LICENSE).
 
 Open a single bookmark in an authorized FortiGate WebUI session to collect system, ARP, policy, NTP and IPsec diagnostics. FG-Magic builds its own Tools panel without loading inline Prism scripts or depending on FortiOS navigation elements.
 
-**[Get the bookmarklet](dist/FG-Magic-0.3.0.txt)** · [Readable JavaScript](dist/FG-Magic-0.3.0.js) · [מדריך בעברית](docs/quickstart-he.md)
+**[Get the bookmarklet](dist/FG-Magic-0.3.5.txt)** · [Readable JavaScript](dist/FG-Magic-0.3.5.js) · [Changelog](CHANGELOG.md) · [מדריך בעברית](docs/quickstart-he.md)
 
 This experimental fork targets FortiOS 7.2, 7.4 and 7.6. The [offline checks](docs/verification.md) use simulated devices. Verification in Edge on real appliances is pending.
 
@@ -12,7 +12,7 @@ This experimental fork targets FortiOS 7.2, 7.4 and 7.6. The [offline checks](do
 
 ## Use in a lab
 
-1. Save [FG-Magic-0.3.0.txt](dist/FG-Magic-0.3.0.txt) as plain text. Inspect the [readable build](dist/FG-Magic-0.3.0.js) or the modules in [src](src).
+1. Save [FG-Magic-0.3.5.txt](dist/FG-Magic-0.3.5.txt) as plain text. Inspect the [readable build](dist/FG-Magic-0.3.5.js) or the modules in [src](src).
 2. In Edge create a separate favorite. Edit its URL to contain the entire single line from the TXT file, starting with `javascript:`. Keep the URL encoding intact. The JS file is for source review.
 3. Reload the FortiGate GUI over HTTPS. Sign in with a least-privilege account, wait for the page to finish loading and select the favorite.
 4. System info starts automatically. Check the hostname, version and REST VDOM. The scope comes from the URL or the status response when available. Apply appears only when you edit this field. Clearing it requests the session default.
@@ -98,6 +98,10 @@ npm run test:legacy
 
 Use `CHROMIUM_PATH` to select an existing Chromium binary. `npm run build` bundles the modules, produces a readable IIFE and a URL-encoded single-line bookmarklet, and checks the serialized JavaScript. `npm test` rebuilds before testing. Tests use synthetic pages, intercept HTTP and replace WebSocket. They do not require a firewall or credentials.
 
+### Versioning
+
+The panel, filenames and browser tests read the version from `package.json`. Every change to the distributed files needs a higher version. Use `npm version patch --no-git-tag-version` for a fix or `npm version minor --no-git-tag-version` for a new feature. Run `npm test` to rebuild both files and `SHA256SUMS`. Keep only the current pair in `dist/`, update the download links, screenshots, verification record and changelog, then stage the changes. Run `node tests/check-version.mjs origin/main` against an up-to-date base before opening a pull request.
+
 ## Documentation
 
 - [מדריך שימוש בעברית](docs/quickstart-he.md)
@@ -109,4 +113,4 @@ Based on FortiGate WebUI Tools 0.2.6 by Danny Jung, with contributions by Ahmed 
 
 To remove the fork, close Tools, reload the GUI and delete its favorite. Keep your previous bookmark separately if you need to roll back.
 
-Modified 29 December 2026 for FG-Magic 0.3.0. The UI, transport clients, validation and tests have been rewritten. Distributed under [GNU GPL version 3](LICENSE), without warranty.
+Modified 29 December 2026 for FG-Magic 0.3.5. The UI, transport clients, validation and tests have been rewritten. Distributed under [GNU GPL version 3](LICENSE), without warranty.

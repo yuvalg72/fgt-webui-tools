@@ -1,4 +1,4 @@
-# Verification record for 0.3.0 · Automatic diagnostics
+# Verification record for 0.3.5 · Automatic diagnostics
 
 Run on 29 December 2026. Node.js 24.22.3, Playwright 1.62.0 and Chromium 156.0.8078.79. Both `npm test` and `npm run test:legacy` exited successfully.
 
@@ -8,6 +8,8 @@ Run on 29 December 2026. Node.js 24.22.3, Playwright 1.62.0 and Chromium 156.0.8
 | Browser scenarios | 65 passed, 0 failed |
 | Original 0.2.6 scenarios | 12 reproduced separately |
 | Real FortiGate or Microsoft Edge session | Untested |
+
+The browser suite reads the package version and checks it against the visible sidebar in the packaged bookmarklet. CI also checks the lockfile, tracked distribution filenames, download links and version progression against the first parent of the tested commit.
 
 ## Evidence boundaries
 
@@ -27,7 +29,7 @@ All HTTP requests and WebSocket events in the suites are simulated. A POST in th
 
 ## Reproducing the original issue
 
-The separate baseline suite verifies the original 0.2.6 file and normalized bookmark, records both blocked script hashes and checks the 1:28094 failure location. It also reproduces eleven other conditions. The baseline suite is intentionally checking for known failures in the old version. Its counts are separate from the 90 tests for 0.3.0.
+The separate baseline suite verifies the original 0.2.6 file and normalized bookmark, records both blocked script hashes and checks the 1:28094 failure location. It also reproduces eleven other conditions. The baseline suite is intentionally checking for known failures in the old version. Its counts are separate from the 90 tests for 0.3.5.
 
 ## Device test plan
 

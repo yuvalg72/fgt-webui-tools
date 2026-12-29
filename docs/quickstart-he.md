@@ -1,11 +1,11 @@
-# FG-Magic 0.3.0 עם אבחון אוטומטי
+# FG-Magic 0.3.5 עם אבחון אוטומטי
 
 ## עדכון המועדף ב־Edge
 
-1. פתח את `dist/FG-Magic-0.3.0.txt` בעורך טקסט והעתק את השורה כולה, כולל התחילית `javascript:`. השאר את סימני האחוז כפי שהם.
+1. פתח את `dist/FG-Magic-0.3.5.txt` בעורך טקסט והעתק את השורה כולה, כולל התחילית `javascript:`. השאר את סימני האחוז כפי שהם.
 2. הדבק את השורה בשדה הכתובת של המועדף ושמור. רענן פעם אחת את דף הניהול כדי להסיר מהזיכרון את הגרסה הקודמת של הכלי.
 3. פתח את ממשק הניהול דרך HTTPS בחשבון מורשה במעבדה. כשהממשק מוכן, הפעל את המועדף. בלוח Tools יופיע המסך System info ויתחיל איסוף הנתונים.
-4. מתחת ל־FG-Magic / 0.3.0 מופיע **Fork by [yuvalg72](https://github.com/yuvalg72/fgt-webui-tools)**. בשורה שמתחתיו נמצאים הקישורים ל[פרויקט המקורי של fwsec](https://github.com/fwsec/fgt-webui-tools) ול[רישיון GNU GPLv3](https://github.com/fwsec/fgt-webui-tools/blob/main/LICENSE).
+4. מתחת ל־FG-Magic / 0.3.5 מופיע **Fork by [yuvalg72](https://github.com/yuvalg72/fgt-webui-tools)**. בשורה שמתחתיו נמצאים הקישורים ל[פרויקט המקורי של fwsec](https://github.com/fwsec/fgt-webui-tools) ול[רישיון GNU GPLv3](https://github.com/fwsec/fgt-webui-tools/blob/main/LICENSE).
 
 ## מתי הכלי נפתח
 
