@@ -35,6 +35,12 @@ Opening a view collects its data once. Results appear as they arrive. Refresh st
 | IPsec tunnels | Tunnel inventory and crypto counters |
 | IPsec Details | Phase 1, IKE, tunnel state and distinct Phase 2 names for the selected tunnel, subject to scope and name checks |
 
+## CLI prompts and VDOMs
+
+FortiOS can return `root` through REST even when VDOMs are disabled and the CLI prompt shows only the hostname. FG-Magic checks mode indicators from the existing system status and global settings reads. A bare prompt with `root` is quiet when VDOM mode is disabled or unreported. This does not establish the CLI domain.
+
+A different explicit CLI domain always triggers a warning when a REST domain is selected. A missing domain also triggers a warning for a non-root selection or a device reporting multi-VDOM or split mode. In those cases, named tunnel diagnostics stop. REST verification for VPN operations is unchanged.
+
 ## Dial-up IPsec
 
 A Phase 1 **profile** is the configured gateway. A **session** is one runtime connection to that profile. FortiOS can show the profile in the tunnel configuration and the session name in the monitor. A numeric suffix can be part of a configured name, so FG-Magic uses the monitor’s explicit `parent` field and preserves `name` verbatim.

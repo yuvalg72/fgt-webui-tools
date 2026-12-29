@@ -176,10 +176,32 @@
     );
     return m && (!hostname || m[1] === hostname) ? { index: m.index, host: m[1], domain: m[2] || "" } : null;
   }
+  function vdomMode(...values) {
+    let disabled = false;
+    for (const value of values) {
+      const mode = String(value ?? "").trim().toLowerCase();
+      if (/^(?:1|true|enable[d]?|multi(?:ple|-vdom)?|split(?:-task|-vdom)?)$/.test(mode))
+        return "enabled";
+      if (/^(?:0|false|disable[d]?|no-vdom)$/.test(mode)) disabled = true;
+    }
+    return disabled ? "disabled" : void 0;
+  }
+  function scopeConflict(scope, domain, mode) {
+    if (!scope) return false;
+    if (domain) return domain !== scope;
+    return scope !== "root" || mode === "enabled";
+  }
   var ConsoleQueue = class {
-    constructor({ hostname = "", scope = "", signal, timeout = 16e3, state = () => {
-    } } = {}) {
-      Object.assign(this, { hostname, scope, signal, timeout, state });
+    constructor({
+      hostname = "",
+      scope = "",
+      vdom = {},
+      signal,
+      timeout = 16e3,
+      state = () => {
+      }
+    } = {}) {
+      Object.assign(this, { hostname, scope, vdom, signal, timeout, state });
       this.tail = Promise.resolve();
       signal?.addEventListener("abort", () => this.dispose(), { once: true });
     }
@@ -240,7 +262,7 @@
         const send = () => {
           if (done || sent) return;
           const context = this.hint?.domain;
-          if (isNamed(cmd) && (!this.scope || (context ? context !== this.scope : this.scope !== "root")))
+          if (isNamed(cmd) && (!this.scope || scopeConflict(this.scope, context, this.vdom.mode)))
             return finish("CLI context does not confirm this VDOM. Tunnel diagnostics stopped.");
           if (isNamed(cmd) && !this.hint)
             return finish("CLI prompt was not confirmed. Tunnel diagnostics stopped.");
@@ -276,6 +298,12 @@
           if (!body) return;
           if (body.startsWith(cmd)) body = body.slice(cmd.length).trim();
           if (!body) body = "Command completed without output.";
+          if (cmd === "get system status" || cmd === "get system global") {
+            const mode = /^[ \t]*(?:Virtual domain configuration|vdom-mode)[ \t]*:[ \t]*(\S+)/im.exec(
+              body
+            );
+            this.vdom.mode = vdomMode(mode?.[1]) ?? this.vdom.mode;
+          }
           this.state("Connected");
           finish(null, { body: redact(body), domain: tail.domain, host: tail.host });
         };
@@ -546,8 +574,8 @@
     const denied = /^(?:command fail\b|command parse error\b|unknown (?:command|action)\b|permission denied\b|access denied\b)/im.test(
       r.body
     );
-    body.append(el("p", "muted", "CLI prompt \xB7 " + r.host + " \xB7 " + (r.domain || "no VDOM shown")));
-    if (ctx.scope && r.domain !== ctx.scope)
+    body.append(el("p", "muted", "CLI prompt \xB7 " + r.host + (r.domain ? " \xB7 " + r.domain : "")));
+    if (scopeConflict(ctx.scope, r.domain, ctx.cli.vdom.mode))
       body.append(note("The CLI prompt does not confirm the selected REST VDOM."));
     const parsed = denied ? [] : parseOutput(cmd, r.body);
     if (parsed.length)
@@ -1332,6 +1360,7 @@
     }
     let index = 0, ctx, disposed = false, records = /* @__PURE__ */ new Map(), currentScope = new URL(location.href).searchParams.get("vdom") || "";
     if (!scopeOK(currentScope)) currentScope = "";
+    let vdomState = {};
     const vdom = field("VDOM", currentScope), device = el("span", "device", "Checking device\u2026"), vlabel = el("strong", "version", "FG-Magic");
     vdom.maxLength = 79;
     const diagBody = el("div", "diagbody");
@@ -1541,7 +1570,17 @@
       if (signal.aborted) return;
       context.api = client({ scope: context.scope, signal, report });
       report("REST VDOM", context.scope || "Session default \xB7 not confirmed");
+      const result = context.info?.results;
+      const identity = context.info?.serial || result?.hostname;
+      if (!identity || identity !== vdomState.identity) vdomState = { identity };
+      vdomState.mode = vdomMode(
+        result?.vdom_mode,
+        result?.["vdom-mode"],
+        result?.vdom_enabled,
+        result?.virtual_domain
+      ) ?? vdomState.mode;
       context.cli = new ConsoleQueue({
+        vdom: vdomState,
         hostname: context.info?.results?.hostname || "",
         scope: context.scope,
         signal,

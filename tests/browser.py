@@ -20,6 +20,9 @@ crypto = ['get vpn ipsec stats crypto']
 branch = ['show vpn ipsec phase1-interface Branch','get vpn ike gateway Branch',
           'get vpn ipsec tunnel name Branch','show vpn ipsec phase2-interface Office']
 
+prompt_cases = ['prompt-off', 'prompt-default', 'prompt-multi', 'prompt-split',
+                'prompt-missing', 'prompt-different', 'prompt-root']
+
 def automatic(page,expected):
     expect(page.get_by_role('button',name='Run',exact=True)).to_have_count(0)
     expect(page.locator('.content .cmd .good')).to_have_count(len(expected))
@@ -62,14 +65,20 @@ class Lab:
         p.on('console',lambda msg:self.errors.append(msg.text) if 'violates' in msg.text else None)
         p.route('**/*',self.route)
         p.add_init_script('window.mode='+json.dumps(mode))
+        suffix=' (blue)'
+        if mode in prompt_cases:
+            suffix={'prompt-different':' (other)','prompt-root':' (root)'}.get(mode,'')
+        p.add_init_script('window.labPrompt='+json.dumps('TEST'+suffix+' # '))
         p.add_init_script("""window.wsLab=[];
         window.WebSocket=class extends EventTarget{
          constructor(url){super();this.readyState=0;this.url=url;this.sent=[];wsLab.push(this);
            setTimeout(()=>{if(this.readyState===3)return;
              if(window.mode==='ws-denied'){this.dispatchEvent(new Event('error'));return}
-             this.readyState=1;this.dispatchEvent(new Event('open'));this.emit('TEST (blue) # ')},6)}
+             this.readyState=1;this.dispatchEvent(new Event('open'));this.emit(window.labPrompt)},6)}
          emit(data){this.dispatchEvent(new MessageEvent('message',{data}))}
          send(item){let cmd=item.trim();this.sent.push(cmd);let data='Version: FortiOS test\\nSystem time: 10:35:00';
+           if(cmd==='get system status' && window.mode==='prompt-off')data+='\\nVirtual domain configuration: disable';
+           if(cmd==='get system global' && window.mode==='prompt-split')data+='\\nvdom-mode : split-vdom';
            if(window.mode==='slow-abort' && cmd==='get system status')return;
            if(window.mode==='close-details' && cmd.includes('phase1-interface Branch'))return;
            if(window.mode==='command-denied' && cmd==='get system global')data='Permission denied\\nCommand fail. Return code -37';
@@ -80,10 +89,10 @@ class Lab:
            if(cmd.includes('phase2'))data='set phase1name Branch\\nset psksecret ENC hidden';
            if(cmd.includes('crypto'))data='sha384: 20 40';
            setTimeout(()=>{this.emit(new TextEncoder().encode(cmd+'\\0'+data+'\\r\\nTE').buffer);
-             this.emit(new Blob(['ST (blue) # ']));},14)}
+             this.emit(new Blob([window.labPrompt.slice(2)]));},14)}
          close(){this.readyState=3;this.dispatchEvent(new Event('close'))}
         }""")
-        p.goto('https://lab.invalid:10443/ng/system'+('' if mode=='auto-vdom' else '?vdom=blue'))
+        p.goto('https://lab.invalid:10443/ng/system'+('' if mode=='auto-vdom' or mode in prompt_cases else '?vdom=blue'))
         if mode!='no-token':p.context.add_cookies([dict(name='ccsrftoken',value='%22test-value%22',url='https://lab.invalid:10443')])
         self.load()
     def load(self):
@@ -121,6 +130,10 @@ class Lab:
             if self.mode!='unchanged':self.selector='up' if path.endswith('tunnel_up') else 'down'
             return send({})
         if path=='monitor/system/status':
+            if self.mode in prompt_cases:
+                result={'hostname':'TEST'}
+                if self.mode in ('prompt-multi','prompt-root'):result['vdom_mode']='multi-vdom'
+                return send(result,vdom='blue' if self.mode=='prompt-missing' else 'root')
             if self.mode=='status403':return route.fulfill(status=403,json={'status':'error'})
             if self.mode=='html':return route.fulfill(body='<html>Sign in</html>',content_type='text/html')
             if self.mode=='missing':return send(None)
@@ -229,7 +242,30 @@ def smoke(b,version,build):
 
 def scenario(b,mode):
     l=Lab(b,mode=mode,width=390 if mode=='mobile' else 1280);p=l.page
-    if mode in ('missing','html','status403','nohost'):
+    if mode in prompt_cases:
+        warning='The CLI prompt does not confirm the selected REST VDOM.'
+        warn=mode in ('prompt-missing','prompt-different','prompt-multi','prompt-split')
+        automatic(p,system)
+        expect(p.get_by_label('VDOM',exact=True)).to_have_value('blue' if mode=='prompt-missing' else 'root')
+        assert (warning in p.locator('.commands').inner_text())==warn,mode
+        assert len(l.calls)==1
+        l.goto('ARP info')
+        automatic(p,arp)
+        assert (warning in p.locator('.commands').inner_text())==warn,mode
+        if mode=='prompt-off':
+            expect(p.locator('.result .muted').first).to_have_text('CLI prompt · TEST')
+            shot(p,'vdom-off')
+        l.goto('IPsec tunnels')
+        automatic(p,crypto)
+        p.get_by_role('button',name='Details').first.click()
+        if warn:
+            expect(p.locator('dialog .error')).to_contain_text('CLI context')
+            assert p.evaluate('wsLab.at(-1).sent')==crypto
+        else:
+            expect(p.locator('dialog .cmd .good')).to_have_count(4)
+            assert warning not in p.locator('dialog').inner_text()
+        assert not l.writes
+    elif mode in ('missing','html','status403','nohost'):
         if mode!='nohost':expect(p.locator('.notice.error')).to_be_visible()
         else:expect(p.locator('.device')).to_contain_text('7.6.9')
         l.goto('Firewall policy');expect(p.locator('table')).to_contain_text('Policy A')
@@ -436,5 +472,6 @@ if __name__=='__main__':
         b=api.chromium.launch(**launch)
         print('Chromium',b.version,flush=True)
         for ver,build in [('v7.2.6',1575),('v7.4.4',2662),('v7.6.8',3744),('v7.6.9',3752)]:smoke(b,ver,build)
+        for case in prompt_cases:scenario(b,case)
         for case in ['dial-display','dial-phase1','dial-phase2','dial-reuse','missing','html','status403','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted']:scenario(b,case)
         b.close()
