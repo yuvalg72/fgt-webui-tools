@@ -1,4 +1,4 @@
-/* FG-Magic 0.3.5 | Fork by yuvalg72 | Based on fwsec/FortiGate WebUI Tools by Danny Jung and contributors | GNU GPLv3 | see LICENSE */
+/* FG-Magic 0.3.6 | Fork by yuvalg72 | Based on fwsec/FortiGate WebUI Tools by Danny Jung and contributors | GNU GPLv3 | see LICENSE */
 (() => {
   // src/api.js
   var STATUS = "monitor/system/status";
@@ -1470,7 +1470,7 @@
       link.referrerPolicy = "no-referrer";
       return link;
     }
-    const fork = credit("yuvalg72", "https://github.com/yuvalg72/fgt-webui-tools", "fork");
+    const fork = credit("yuvalg72", "https://github.com/yuvalg72/fg-magic", "fork");
     fork.prepend(el("span", "", "Fork by"));
     fork.append(icon("M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5"));
     const left = el(
@@ -1482,7 +1482,7 @@
       el(
         "footer",
         "credits",
-        el("div", "stamp", "FG-Magic / 0.3.5"),
+        el("div", "stamp", "FG-Magic / 0.3.6"),
         fork,
         el(
           "div",

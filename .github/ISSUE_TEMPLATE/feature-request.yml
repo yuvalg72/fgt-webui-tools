@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check [existing requests](https://github.com/yuvalg72/fgt-webui-tools/issues?q=is%3Aissue+label%3Aenhancement) first.
-        Use fictional examples. For broken behavior, use the [bug report](https://github.com/yuvalg72/fgt-webui-tools/issues/new?template=bug-report.yml).
+        Check [existing requests](https://github.com/yuvalg72/fg-magic/issues?q=is%3Aissue+label%3Aenhancement) first.
+        Use fictional examples. For broken behavior, use the [bug report](https://github.com/yuvalg72/fg-magic/issues/new?template=bug-report.yml).
   - type: textarea
     id: problem
     attributes:

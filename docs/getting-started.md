@@ -4,7 +4,7 @@
 
 ## Save the bookmark
 
-1. Open [FG-Magic-0.3.5.txt](../dist/FG-Magic-0.3.5.txt). Choose **Raw** or **Download raw file** in GitHub. You can review the [readable JavaScript](../dist/FG-Magic-0.3.5.js) and [checksums](../SHA256SUMS) first.
+1. Open [FG-Magic-0.3.6.txt](../dist/FG-Magic-0.3.6.txt). Choose **Raw** or **Download raw file** in GitHub. You can review the [readable JavaScript](../dist/FG-Magic-0.3.6.js) and [checksums](../SHA256SUMS) first.
 2. Copy the entire single line, including `javascript:` at the start. Keep the percent escapes intact.
 3. Create a bookmark named **FG-Magic**. Paste the line into its URL field and save. Reopen the editor to verify the prefix is still there.
 
@@ -28,6 +28,6 @@ Try [the diagnostic views](diagnostics.md). If the panel stays closed, follow [l
 
 ## Update or remove
 
-Keep the previous bookmark if you need to roll back. Replace the full URL, reload the WebUI and reopen FG-Magic. Check **FG-Magic / 0.3.5** at the bottom of the sidebar. Bookmarks do not update automatically.
+Keep the previous bookmark if you need to roll back. Replace the full URL, reload the WebUI and reopen FG-Magic. Check **FG-Magic / 0.3.6** at the bottom of the sidebar. Bookmarks do not update automatically.
 
 To roll back, restore the saved URL and reload. To remove the tool, close the panel, delete the bookmark and reload. Removing a bookmark cannot undo an operation the FortiGate already accepted.

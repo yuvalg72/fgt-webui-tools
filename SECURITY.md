@@ -4,7 +4,7 @@
 
 Keep vulnerability details out of public issues, pull requests and screenshots. Check **Security → Advisories** on this repository. If **Report a vulnerability** is available, use it to contact the maintainer privately.
 
-If private reporting is unavailable, open a [blank issue](https://github.com/yuvalg72/fgt-webui-tools/issues/new?template=blank) titled **Private reporting channel requested**. Ask only for a private contact method. Do not include the affected component, environment, reproduction steps or evidence in the public thread. Wait for a maintainer to establish a private channel before sharing details.
+If private reporting is unavailable, open a [blank issue](https://github.com/yuvalg72/fg-magic/issues/new?template=blank) titled **Private reporting channel requested**. Ask only for a private contact method. Do not include the affected component, environment, reproduction steps or evidence in the public thread. Wait for a maintainer to establish a private channel before sharing details.
 
 In private, describe the affected FG-Magic version, the impact, the minimum conditions and a safe reproduction using fictional data. Keep secrets and real appliance identifiers out of the report. For ordinary product problems, see [Support](SUPPORT.md).
 

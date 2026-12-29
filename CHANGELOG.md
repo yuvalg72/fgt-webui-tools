@@ -1,5 +1,9 @@
 # FG-Magic changelog
 
+## 0.3.6 · 2026-12-29
+
+The sidebar credit, issue forms and support links now point to [yuvalg72/fg-magic](https://github.com/yuvalg72/fg-magic). The original project and license links are unchanged.
+
 ## 0.3.5 · 2026-12-29
 
 This experimental build consolidates the updates made since 0.3.0.

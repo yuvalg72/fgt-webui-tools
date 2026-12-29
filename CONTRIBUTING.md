@@ -1,6 +1,6 @@
 # Contributing to FG-Magic
 
-For a defect or proposal, start with [Support](SUPPORT.md). For sensitive findings, follow the [security policy](SECURITY.md). Contributions to this fork target `yuvalg72/fgt-webui-tools` on `main`.
+For a defect or proposal, start with [Support](SUPPORT.md). For sensitive findings, follow the [security policy](SECURITY.md). Contributions to this fork target `yuvalg72/fg-magic` on `main`.
 
 ## Build and test locally
 

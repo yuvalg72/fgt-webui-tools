@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search [existing issues](https://github.com/yuvalg72/fgt-webui-tools/issues?q=is%3Aissue) first. Use one issue per problem.
-        This form is public. Use synthetic examples. For suspected vulnerabilities, follow the [security policy](https://github.com/yuvalg72/fgt-webui-tools/blob/main/SECURITY.md).
+        Search [existing issues](https://github.com/yuvalg72/fg-magic/issues?q=is%3Aissue) first. Use one issue per problem.
+        This form is public. Use synthetic examples. For suspected vulnerabilities, follow the [security policy](https://github.com/yuvalg72/fg-magic/blob/main/SECURITY.md).
   - type: dropdown
     id: area
     attributes:
