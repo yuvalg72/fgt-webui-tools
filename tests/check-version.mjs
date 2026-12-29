@@ -12,10 +12,10 @@ assert.equal(lock.packages[''].version, version);
 
 const prefix = 'dist/FG-Magic-' + version;
 assert.deepEqual(git('ls-files', 'dist').split('\n'), [prefix + '.js', prefix + '.txt']);
-for (const file of ['README.md', 'docs/quickstart-he.md']) {
+for (const file of ['README.md', 'docs/getting-started.md']) {
   assert.ok(read(file).includes(prefix + '.txt'), 'Update the bookmark link in ' + file);
 }
-assert.ok(read('docs/verification.md').startsWith('# Verification record for ' + version + ' '));
+assert.equal(read('docs/verification.md').split(/\r?\n/)[0], '# Verification record for ' + version);
 
 // GitHub checks out a test merge for PRs. Its first parent is the target branch.
 const base = process.argv[2] || 'HEAD';

@@ -1,43 +1,33 @@
-# Verification record for 0.3.5 · Automatic diagnostics
+# Verification record for 0.3.5
 
-Run on 29 December 2026. Node.js 24.22.3, Playwright 1.62.0 and Chromium 156.0.8078.79. Both `npm test` and `npm run test:legacy` exited successfully.
+FG-Magic targets FortiOS 7.2, 7.4 and 7.6. These results come from simulated WebUI sessions. Test your browser, permissions and firmware together on a lab device before operational use.
 
-| Check | Result |
+## Browser coverage
+
+| Environment | Result |
 | --- | --- |
-| Unit suite | 25 passed, 0 failed |
-| Browser scenarios | 65 passed, 0 failed |
-| Original 0.2.6 scenarios | 12 reproduced separately |
-| Real FortiGate or Microsoft Edge session | Untested |
+| Chromium 156.0.8078.79 | 65 simulated scenarios passed |
+| Playwright Firefox 153.0 | The same 65 simulated scenarios passed |
+| Chrome, Edge and other Chromium-based browsers | The Chromium run covers their shared engine. Individual browser builds and policies remain unverified. |
+| Safari and other browsers | Installation depends on support for JavaScript bookmarks. No test results yet. |
+| Saved bookmarks on real devices | Pending for all browser and FortiOS combinations |
 
-The browser suite reads the package version and checks it against the visible sidebar in the packaged bookmarklet. CI also checks the lockfile, tracked distribution filenames, download links and version progression against the first parent of the tested commit.
+Run on 29 December 2026 with Node.js 24.22.3 and Playwright 1.62.0. All 25 unit tests passed. The [contributor guide](../CONTRIBUTING.md#build-and-test-locally) includes the Chromium and Firefox commands. GitHub Actions runs the Chromium suite. Firefox was checked separately.
 
-## Evidence boundaries
+## What the tests exercise
 
-Twenty-three launch cases exercise the packaged script. Nine unrelated or signed-out pages produce no network calls, DOM changes, focus changes or WebSockets. Eleven candidate pages produce a single status read and no panel or CLI when identification fails, navigation interrupts startup or the VDOM changes. Three positive cases cover prior same-origin GUI traffic, two clicks during a pending check and a VM identified by serial. The tests keep the status response pending to detect any early UI.
+- **Launch** — 23 cases check page recognition, rejection of unrelated sites, session errors, navigation during verification and repeated clicks. The panel and CLI wait for a valid response.
+- **Views** — Four simulated firmware builds exercise all six views, pagination, navigation, automatic CLI reads, sidebar version and credits, layout and VDOM switching.
+- **Scope** — Seven cases check CLI prompts with VDOMs disabled, enabled, split, unknown or mismatched.
+- **Dial-up** — Four cases check two peers sharing an address, filtering, separate session targets, read-only shared profiles and reused session names.
+- **Failures and actions** — 27 cases cover partial responses, cancellation, permissions, mobile layout, resets, verification after a change and refusal to continue when the target changes.
 
-Four browser cases use synthetic responses labelled 7.2.6, 7.4.4, 7.6.8 build 3744 and 7.6.9 build 3752. Each exercises six modules, two-page policy data, a VDOM switch, navigation, lifecycle, exact CLI order without Run clicks, and the fork, source and GPLv3 links below the version. The layout checks include desktop, short-window and phone sizes. The 7.2 and 7.4 fixtures start from the bookmark URL. The 7.6 fixtures run the decoded bookmarklet body in a document with the reported CSP directive. This verifies execution after launch and the absence of blocked inline script creation. Browser policy for invoking an actual favorite requires an Edge test.
+The 7.2.6 and 7.4.4 fixtures start from the bookmark URL. The 7.6.8 build 3744 and 7.6.9 build 3752 fixtures run the decoded script under the simulated page's content security policy. This tests the script after launch. Only a real saved bookmark can confirm that a browser permits launch under the deployed policy.
 
-Seven CLI prompt scenarios cover a device reporting VDOMs disabled, a default root scope with no mode indicator, multi-VDOM mode from REST, split mode from the CLI, an absent non-root domain, an explicit mismatch and a matching root prompt. They check automatic system and ARP reads, named IPsec diagnostics, and the absence of writes.
+HTTP and WebSocket calls use fixtures. Writes affect only simulated state. The separate legacy suite reproduces 12 known behaviors of the upstream 0.2.6 script, including the inline script failure.
 
-Four dial-up browser cases cover two sessions behind the same simulated NAT address, client-specific Phase 1 and Phase 2 resets and a reused session name. Tests also verify separate profile and session log links, filtering, read-only shared profiles, unchanged numeric suffixes, index zero, IPv6 formatting and rejection after changes to the peer or endpoint.
+## Checking a real deployment
 
-The remaining 27 cases cover missing hostname, wrong scope, IPv6-only data, denied IPv6, mobile layout, unapplied scope edits, cancellation on navigation, WebSocket refusal, one denied command, automatic VDOM selection, explicit refresh without duplicate execution, closing Details during a command, invalid VPN response, missing VPN scope, Phase 2 selection, Phase 1 reset, Phase 2 reset, failed Phase 2 recovery, reset cancellation, cancel, missing token, changed device, changed tunnel, forbidden operation, rejected API result, unchanged state and confirmed transition.
+Use a least-privilege account on a test appliance. Record the browser and OS versions, exact firmware build and whether a saved bookmark opens. Compare REST scope, CLI prompt and inventory against the built-in GUI. Test permission denials separately. Do not change a live tunnel to check installation.
 
-The operation cases check that cancellation and a synthetic click do not submit a change. The confirmed transition verifies one submission, refreshed inventory using the readback, and availability of the correct next action without another click on Refresh. The queue tests cover closing a dialog before its first request is sent.
-
-All HTTP requests and WebSocket events in the suites are simulated. A POST in these tests changes only fixture data. The mock server checks target, payload and synthetic CSRF header. The tests verify one IKE clear for Phase 1, Down followed by Up for one Phase 2, readback after each transition, independent peer recovery and refusal to continue after the selector or device changes. The tests also cover a missing Down transition and a denied Up request. A real administrator profile, actual device response schemas and the VPN state transitions remain to be validated.
-
-## Reproducing the original issue
-
-The separate baseline suite verifies the original 0.2.6 file and normalized bookmark, records both blocked script hashes and checks the 1:28094 failure location. It also reproduces eleven other conditions. The baseline suite is intentionally checking for known failures in the old version. Its counts are separate from the 90 tests for 0.3.5.
-
-## Device test plan
-
-Use a test appliance and a least-privilege account. Log read-only checks separately for each device. Do not perform changes to a production tunnel as a smoke test.
-
-| Target | Favorite launch | REST and VDOM | CLI and prompt | Inventory compared | Authorization |
-| --- | --- | --- | --- | --- | --- |
-| 7.2 | Pending | Pending | Pending | Pending | Pending |
-| 7.4 | Pending | Pending | Pending | Pending | Pending |
-| 7.6.8 build 3744 | Pending | Pending | Pending | Pending | Pending |
-| 7.6.9 build 3752 | Pending | Pending | Pending | Pending | Pending |
+[Installation](getting-started.md) · [Troubleshooting](troubleshooting.md) · [Share a sanitized report](../SUPPORT.md#report-a-bug)
