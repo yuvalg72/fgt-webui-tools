@@ -1,0 +1,16 @@
+{
+  "name": "fg-magic",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "build": "node build.mjs",
+    "test:legacy": "python3 tests/baseline.py",
+    "test": "npm run build && node --test tests/*.test.js && python3 tests/browser.py"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "prettier": "3.5.3"
+  }
+}
