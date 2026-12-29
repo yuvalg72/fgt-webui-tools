@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { client, readCookie, scopeOK, supported } from '../src/api.js';
 import { ConsoleQueue, prompt, vpnCommand, redact, parseOutput } from '../src/cli.js';
-import { phase2, perform } from '../src/vpn.js';
+import { phase2, perform, tunnelIdentity } from '../src/vpn.js';
 globalThis.location = new URL('https://lab.invalid:10443/');
 globalThis.document = { cookie: 'ccsrftoken="lab"' };
 const answer = (data, code = 200) => new Response(JSON.stringify(data), { status: code });
@@ -345,6 +345,54 @@ test('inactive phases and mismatched operation targets cannot be reset', async (
   ]) {
     const [ctx, sent] = operation([inactive], [r]);
     await assert.rejects(perform(ctx, r, sel, key));
+    assert.equal(sent.length, 0);
+  }
+});
+
+test('use explicit parent names, preserve literal suffixes and keep zero indexes', () => {
+  const plain = tunnelIdentity({ name: 'Lab_12', type: 'static' });
+  assert.equal(plain.profile, 'Lab_12');
+  assert.equal(plain.dialup, false);
+  const id = tunnelIdentity({
+    parent: 'Lab_12',
+    name: 'Active',
+    dialup_index: 0,
+    peerid: 'Test-X',
+    rgwy6: '2001:db8::1',
+    rport: 4500,
+  });
+  assert.equal(id.profile, 'Lab_12');
+  assert.equal(id.name, 'Active');
+  assert.equal(id.index, '0');
+  assert.equal(id.endpoint, '[2001:db8::1]:4500');
+  assert.equal(id.member, 'Test-X');
+  assert.equal(id.lock, '');
+  const unknown = tunnelIdentity({ type: 'dynamic', name: 'Lab_12' });
+  assert.equal(unknown.profile, '');
+  assert.ok(unknown.lock);
+});
+test('protect a shared profile and reject reused sessions or a changed NAT endpoint', async () => {
+  const live = {
+    ...r,
+    name: 'Lab_0',
+    parent: 'Lab',
+    username: 'Tester',
+    rgwy: '192.0.2.12',
+    rport: 48000,
+    dialup_index: 0,
+  };
+  const parent = { ...r, name: 'Lab' };
+  for (const [target, rows] of [
+    [parent, [parent, live]],
+    [live, [{ ...live, username: 'Other' }]],
+    [live, [{ ...live, rport: 48001 }]],
+    [live, [{ ...live, rgwy: '192.0.2.13' }]],
+    [live, [{ ...live, dialup_index: 9 }]],
+    [live, [{ ...live, parent: 'Other' }]],
+    [live, [live, live]],
+  ]) {
+    const [ctx, sent] = operation(rows, rows);
+    await assert.rejects(perform(ctx, target, null, 'clear'));
     assert.equal(sent.length, 0);
   }
 });

@@ -720,3 +720,28 @@ button.danger {
 .content[inert] {
   opacity: 0.45;
 }
+.stacked {
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+.stacked small,
+.identity-facts strong {
+  display: block;
+  margin-top: 4px;
+}
+.stacked small {
+  font-size: 12px;
+}
+.identity-facts {
+  display: grid;
+  gap: 10px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  padding: 12px 14px;
+  margin: 10px 0;
+  border: 1px solid #d7e4ec;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+dialog h2 {
+  overflow-wrap: anywhere;
+}

@@ -91,16 +91,96 @@ function logLink(name, scope, title) {
   a.rel = 'noopener noreferrer';
   return a;
 }
+// The monitor supplies a configured parent and a runtime name independently.
+// Never reconstruct a profile by trimming a numeric suffix or grouping by address.
+const identityKeys = [
+  'parent',
+  'type',
+  'tun_id',
+  'tun_id6',
+  'dialup_index',
+  'username',
+  'peerid',
+  'peer_id',
+  'rgwy',
+  'rgwy6',
+  'rport',
+];
+export function tunnelIdentity(r, parents = new Map()) {
+  const name = validName(r.name) ? r.name : '';
+  const child = validName(r.parent) && r.parent !== name;
+  const aggregate = !!name && parents.has(name);
+  const indexed = validSerial(r.dialup_index);
+  const dialup =
+    child ||
+    aggregate ||
+    /^(dynamic|dial[-_ ]?up)$/i.test(r.type) ||
+    (indexed && r.type !== 'static') ||
+    (r.parent != null && r.parent !== '' && !validName(r.parent));
+  const profile = child ? r.parent : aggregate || !dialup ? name : '';
+  const member = [r.username, r.peerid, r.peer_id].find(validName) || '';
+  const addr = [r.rgwy, r.rgwy6].find((x) => validName(x) && x !== '0.0.0.0' && x !== '::') || '';
+  const port = validSerial(r.rport) && +r.rport > 0 && +r.rport <= 65535 ? String(r.rport) : '';
+  const endpoint = addr && port ? (addr.includes(':') ? '[' + addr + ']' : addr) + ':' + port : addr;
+  let lock = '';
+  if (aggregate)
+    lock = 'This is a shared Phase 1 profile. Select an individual session to make changes.';
+  else if (dialup && !child)
+    lock = 'The configured Phase 1 profile was not reported. This entry is read-only.';
+  else if (child && (!name || (!member && !(addr && port))))
+    lock = 'Peer details are insufficient to verify this session. This entry is read-only.';
+  return {
+    profile,
+    name,
+    child,
+    aggregate,
+    sessions: parents.get(name) || 0,
+    dialup,
+    member,
+    endpoint,
+    lock,
+    index: dialup && indexed ? String(r.dialup_index) : '',
+  };
+}
+function parentNames(rows) {
+  const parents = new Map();
+  for (const r of rows) {
+    if (validName(r.parent) && r.parent !== r.name)
+      parents.set(r.parent, (parents.get(r.parent) || 0) + 1);
+  }
+  return parents;
+}
+function sessionLabel(id) {
+  if (id.aggregate) return 'Shared profile';
+  return 'Session' + (id.index ? ' #' + id.index : '') + ' · ' + display(id.name);
+}
+function identityFacts(id) {
+  if (!id.dialup || id.aggregate) return null;
+  const fields = [
+    ['Phase 1 profile', id.profile || 'Unconfirmed'],
+    ['Session' + (id.index ? ' #' + id.index : ''), id.name],
+    ['Member / Peer ID', id.member],
+    ['Remote gateway', id.endpoint],
+  ];
+  return el(
+    'div',
+    'identity-facts',
+    fields.map(([label, value]) =>
+      el('div', '', el('small', '', label), el('strong', '', display(value))),
+    ),
+  );
+}
+function stacked(primary, secondary) {
+  return el('div', 'stacked', primary, secondary ? el('small', '', secondary) : null);
+}
 function match(snapshot, r, p) {
   if (!snapshot.scopeVerified || snapshot.notes.length)
     throw Error('A complete, VDOM-confirmed inventory is required.');
   const same = snapshot.rows.filter((x) => x.name === r.name);
-  if (
-    !validName(r.name) ||
-    same.length !== 1 ||
-    ['parent', 'tun_id', 'rgwy', 'dialup_index'].some((k) => same[0][k] !== r[k])
-  )
+  if (!validName(r.name) || same.length !== 1 || identityKeys.some((k) => same[0][k] !== r[k]))
     throw Error('Tunnel missing, changed or ambiguous. Refresh the inventory.');
+  const { lock } = tunnelIdentity(same[0], parentNames(snapshot.rows));
+  if (lock) throw Error(lock);
   if (!p) return same[0];
   const selectors = list(same[0].proxyid).filter(
     (x) =>
@@ -282,6 +362,7 @@ function confirmOperation(ctx, r, p, key) {
     note(impact),
     el('p', '', 'Device · ', el('strong', '', location.host)),
     el('p', '', 'VDOM / tunnel · ', el('strong', '', target)),
+    identityFacts(tunnelIdentity(r)),
     p ? el('p', '', 'Phase 2 · ' + p.p2name + ' / serial ' + p.p2serial) : null,
     el('div', 'row end', cancel, go),
   );
@@ -334,8 +415,9 @@ function subnets(v) {
 }
 function tunnelDetails(ctx, snap, r) {
   const reads = new AbortController();
-  const p1 = r.parent || r.name;
-  const cli = [vpnCommand(0, p1), vpnCommand(2, p1), vpnCommand(3, p1)];
+  const id = tunnelIdentity(r, parentNames(snap.rows));
+  const cli = [vpnCommand(0, id.profile)];
+  if (!id.aggregate) cli.push(vpnCommand(2, id.name), vpnCommand(3, id.name));
   const blocks = list(r.proxyid).map((p) => {
     const controls = el('div', 'row');
     controls.append(op(ctx, snap, r, p, 'phase2'));
@@ -353,8 +435,9 @@ function tunnelDetails(ctx, snap, r) {
     );
   });
   const links = el('div', 'row');
-  if (validName(r.name)) links.append(logLink(r.name, ctx.scope, 'VPN logs'));
-  if (validName(r.parent)) links.append(logLink(r.parent, ctx.scope, 'Parent logs'));
+  if (id.name && !id.aggregate)
+    links.append(logLink(id.name, ctx.scope, id.dialup ? 'Session logs' : 'VPN logs'));
+  if (id.profile && id.dialup) links.append(logLink(id.profile, ctx.scope, 'Profile logs'));
   const diagnostics = details(
     'CLI diagnostics',
     snap.scopeVerified && ctx.scope
@@ -365,12 +448,14 @@ function tunnelDetails(ctx, snap, r) {
   const panel = el(
     'div',
     'drill',
+    identityFacts(id),
+    id.lock ? note(id.lock) : null,
     links,
     el(
       'div',
       'selector',
-      el('strong', '', 'Phase 1 · ' + display(r.name)),
-      badge(count(r.connection_count)),
+      el('strong', '', 'Phase 1 · ' + display(id.name)),
+      badge(id.aggregate ? 'Profile only' : count(r.connection_count)),
       el('div', 'row', op(ctx, snap, r, null, 'clear'), op(ctx, snap, r, null, 'reset')),
     ),
     blocks.length ? blocks : note('Selector data unavailable.'),
@@ -383,7 +468,7 @@ function tunnelDetails(ctx, snap, r) {
   const dialog = el(
     'dialog',
     'wide',
-    el('div', 'row spread', el('h2', '', display(r.name)), button('Close', close)),
+    el('div', 'row spread', el('h2', '', display(id.profile || id.name)), button('Close', close)),
     panel,
   );
   ctx.host.append(dialog);
@@ -422,38 +507,76 @@ export function vpn(ctx, panel) {
         parts.push(
           note('Operations are locked. A supported build, HTTPS and a confirmed VDOM are required.'),
         );
+      const parents = parentNames(snap.rows);
+      const records = new Map(snap.rows.map((r) => [r, tunnelIdentity(r, parents)]));
+      if ([...records.values()].some((id) => id.dialup))
+        parts.push(
+          note(
+            'Dial-up sessions share a Phase 1 profile. Match the session and member before a reset. Several peers can share a NAT address.',
+            'info',
+          ),
+        );
+      const selectorNames = (r) =>
+        list(r.proxyid)
+          .map((p) => p.p2name)
+          .filter(validName)
+          .join(', ');
       parts.push(
         grid(snap.rows, {
           columns: [
             'name',
-            'parent',
-            'rgwy',
             'username',
             'connection_count',
             'proxyid',
             'incoming_bytes',
             'outgoing_bytes',
-            'creation_time',
           ],
           custom: true,
           labels: {
-            name: 'Tunnel',
+            name: 'Profile / session',
             parent: 'Parent',
             rgwy: 'Remote gateway',
-            username: 'Peer',
+            rport: 'Remote port',
+            dialup_index: 'Dial-up index',
+            username: 'Member / gateway',
             connection_count: 'Phase 1',
             proxyid: 'Phase 2',
             incoming_bytes: 'Incoming',
             outgoing_bytes: 'Outgoing',
             creation_time: 'Age (s)',
           },
+          cellText: (r, k) => {
+            const id = records.get(r);
+            if (k === 'name')
+              return [id.profile, id.name, id.index, id.dialup ? sessionLabel(id) : ''].join(' ');
+            if (id.aggregate && k === 'connection_count') return 'Profile only';
+            if (id.aggregate && k === 'proxyid') return '';
+            if (k === 'username') return [id.member, id.endpoint].join(' ');
+            if (k === 'proxyid') return phase2(r.proxyid) + ' ' + selectorNames(r);
+            if (k === 'connection_count') return count(r.connection_count);
+            return display(r[k]);
+          },
           render: {
-            connection_count: (x) => {
+            name: (_, r) => {
+              const id = records.get(r);
+              return stacked(
+                el('strong', '', id.profile || 'Profile unconfirmed'),
+                id.dialup ? sessionLabel(id) : '',
+              );
+            },
+            username: (_, r) => {
+              const id = records.get(r);
+              if (id.aggregate) return id.sessions + (id.sessions === 1 ? ' session' : ' sessions');
+              return stacked(id.member || (id.dialup ? 'Member unavailable' : '—'), id.endpoint);
+            },
+            connection_count: (x, r) => {
+              if (records.get(r).aggregate) return badge('Profile only');
               const b = badge(count(x));
               b.title = 'Connections · ' + display(x);
               return b;
             },
-            proxyid: (x) => badge(phase2(x)),
+            proxyid: (x, r) =>
+              records.get(r).aggregate ? '—' : stacked(badge(phase2(x)), selectorNames(r)),
             incoming_bytes: bytes,
             outgoing_bytes: bytes,
           },

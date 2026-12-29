@@ -72,7 +72,16 @@ export async function fill(panel, loader) {
 }
 export function grid(
   rows,
-  { columns, render = {}, custom = false, labels = {}, extra = [], limit = 40, search = true } = {},
+  {
+    columns,
+    render = {},
+    custom = false,
+    labels = {},
+    extra = [],
+    limit = 40,
+    search = true,
+    cellText = (r, k) => display(r[k]),
+  } = {},
 ) {
   if (!rows.length) return el('p', 'empty', 'No records returned.');
   const keys = new Set();
@@ -94,10 +103,10 @@ export function grid(
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     const filtered = q
-      ? rows.filter((row) => active.some((k) => display(row[k]).toLowerCase().includes(q)))
+      ? rows.filter((row) => active.some((k) => cellText(row, k).toLowerCase().includes(q)))
       : rows.slice();
     if (sort)
-      filtered.sort((a, b) => collate.compare(display(a[sort]), display(b[sort])) * (asc ? 1 : -1));
+      filtered.sort((a, b) => collate.compare(cellText(a, sort), cellText(b, sort)) * (asc ? 1 : -1));
     const tr = el('tr');
     for (const k of active) {
       const b = button(

@@ -75,6 +75,8 @@ class Lab:
            if(window.mode==='command-denied' && cmd==='get system global')data='Permission denied\\nCommand fail. Return code -37';
            if(cmd.includes('arp'))data='192.0.2.5 5 00:01:04:05:06:07 wan1';
            if(cmd.includes('ntp'))data='set server-mode enable';
+           if(cmd.includes('phase1-interface'))data='config vpn ipsec phase1-interface\\n    edit '+cmd.split(' ').at(-1)+'\\n    next\\nend';
+           if(cmd.includes('ike gateway'))data='name: '+cmd.split(' ').at(-1)+'\\nstatus: established';
            if(cmd.includes('phase2'))data='set phase1name Branch\\nset psksecret ENC hidden';
            if(cmd.includes('crypto'))data='sha384: 20 40';
            setTimeout(()=>{this.emit(new TextEncoder().encode(cmd+'\\0'+data+'\\r\\nTE').buffer);
@@ -140,6 +142,16 @@ class Lab:
             if start:return send([{**row,'name':'Policy B','policyid':56}],limit_reached=False)
             return send([row],limit_reached=True,next_idx=1)
         if path=='monitor/vpn/ipsec':
+            if self.mode.startswith('dial-'):
+                def session(index,member):
+                    return dict(parent='LabHub',name='LabHub_'+str(index),dialup_index=index,type='dynamic',
+                        username=member,rgwy='198.51.100.20',rport=41000+index,connection_count=self.connections,
+                        incoming_bytes=540000,outgoing_bytes=1230000,
+                        proxyid=[dict(p2name='LabData',p2serial=70+index,status=self.selector)])
+                rows=[session(0,'Test-A'),session(1,'Test-B'),dict(name='LabHub',type='dynamic',connection_count=2,proxyid=[])]
+                if self.mode=='dial-reuse' and sum(c[1]==path for c in self.calls)>1:
+                    rows[1]['username']='Replacement'
+                return send(rows)
             if self.mode=='badshape':return send({})
             if self.mode=='changed-tunnel' and sum(c[1]=='monitor/vpn/ipsec' for c in self.calls)>1:self.selector='down'
             return send([
@@ -287,6 +299,57 @@ def scenario(b,mode):
         p.get_by_role('button',name='Details').nth(1).click()
         expect(p.locator('dialog .cmd .good')).to_have_count(3)
         assert p.evaluate('wsLab.at(-1).sent')==[c.replace('Branch','Empty') for c in branch[:3]]
+    elif mode.startswith('dial-'):
+        l.goto('IPsec tunnels')
+        automatic(p,crypto)
+        inv=p.locator('section').first
+        rows=inv.locator('tbody tr')
+        expect(rows).to_have_count(3)
+        for index,member in enumerate(['Test-A','Test-B']):
+            for value in ['LabHub','Session #'+str(index),'LabHub_'+str(index),member,'198.51.100.20:'+str(41000+index),'LabData']:
+                expect(rows.nth(index)).to_contain_text(value)
+        expect(rows.last).to_contain_text('Shared profile')
+        expect(rows.last).to_contain_text('2 sessions')
+        expect(rows.last).to_contain_text('Profile only')
+        expect(rows.last.locator('.good')).to_have_count(0)
+        if mode=='dial-display':
+            if capture:
+                p.locator('.frame').screenshot(path=str(Path(capture)/'dial-up.png'))
+            search=inv.get_by_placeholder('Filter rows')
+            for q,amount in [('LabHub',3),('LabHub_0',1),('198.51.100.20',2),('LabData',2),('41001',1),('Test-B',1)]:
+                search.fill(q)
+                expect(rows).to_have_count(amount)
+            rows.first.get_by_role('button',name='Details').click()
+            expect(p.locator('dialog .cmd .good')).to_have_count(4)
+            assert p.evaluate('wsLab.at(-1).sent')==crypto+['show vpn ipsec phase1-interface LabHub',
+                'get vpn ike gateway LabHub_1','get vpn ipsec tunnel name LabHub_1','show vpn ipsec phase2-interface LabData']
+            for label,name in [('Session logs','LabHub_1'),('Profile logs','LabHub')]:
+                link=p.get_by_role('link',name=label).get_attribute('href')
+                q=parse_qs(urlsplit(link).query)
+                assert json.loads(q['filter'][0])=={'vpntunnel':'= '+name} and q['vdom']==['blue']
+            if capture:p.locator('dialog.wide').screenshot(path=str(Path(capture)/'dial-details.png'))
+            l.goto('Close')
+            search.fill('')
+            rows.last.get_by_role('button',name='Details').click()
+            expect(p.locator('dialog')).to_contain_text('Select an individual session')
+            expect(p.get_by_role('button',name='Reset Phase 1')).to_be_disabled()
+            expect(p.get_by_role('button',name='Reset statistics')).to_be_disabled()
+        else:
+            rows.nth(1).get_by_role('button',name='Details').click()
+            action='Reset Phase 2' if mode=='dial-phase2' else 'Reset Phase 1'
+            l.goto(action)
+            for value in ['LabHub_1','Test-B','198.51.100.20:41001']:
+                expect(p.locator('.confirmation')).to_contain_text(value)
+            l.goto('Confirm '+action.lower())
+            expect(p.get_by_role('button',name='Refresh')).to_be_enabled()
+            if mode=='dial-reuse':
+                expect(p.locator('.banner')).to_contain_text('changed or ambiguous')
+                assert not l.writes
+            elif mode=='dial-phase2':
+                expected={'p1name':'LabHub_1','p2name':'LabData','p2serial':71}
+                assert l.writes==[('monitor/vpn/ipsec/tunnel_'+step,'blue',expected,'test-value') for step in ('down','up')]
+            else:
+                assert l.writes==[('monitor/vpn/ike/clear','blue',{'mkey':'LabHub_1'},'test-value')]
     elif mode=='badshape':
         l.goto('IPsec tunnels');expect(p.locator('.error')).to_contain_text('list of records')
     else:
@@ -365,7 +428,7 @@ def scenario(b,mode):
                     expect(p.locator('section').first).to_contain_text('Operations are locked')
                 if mode not in ('no-token','changed-device','changed-tunnel'):
                     assert l.writes==[('monitor/vpn/ipsec/tunnel_down','blue',{'p1name':'Branch','p2name':'Office','p2serial':4},'test-value')],l.writes
-    if mode not in ('reset-phase1','reset-phase2','phase2-rejected','unchanged','accepted','forbidden','rejected'):assert not l.writes
+    if mode not in ('dial-phase1','dial-phase2','reset-phase1','reset-phase2','phase2-rejected','unchanged','accepted','forbidden','rejected'):assert not l.writes
     l.done();print('PASS',mode,flush=True)
 
 if __name__=='__main__':
@@ -373,5 +436,5 @@ if __name__=='__main__':
         b=api.chromium.launch(**launch)
         print('Chromium',b.version,flush=True)
         for ver,build in [('v7.2.6',1575),('v7.4.4',2662),('v7.6.8',3744),('v7.6.9',3752)]:smoke(b,ver,build)
-        for case in ['missing','html','status403','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted']:scenario(b,case)
+        for case in ['dial-display','dial-phase1','dial-phase2','dial-reuse','missing','html','status403','nohost','wrong','v6-only','v6denied','mobile','pending','slow-abort','ws-denied','command-denied','auto-vdom','refresh','close-details','badshape','novdom','phase2','reset-phase1','reset-phase2','phase2-rejected','cancel-reset','cancel','no-token','changed-device','changed-tunnel','forbidden','rejected','unchanged','accepted']:scenario(b,case)
         b.close()

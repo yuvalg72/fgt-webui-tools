@@ -35,6 +35,17 @@ Opening a view collects its data once. Results appear as they arrive. Refresh st
 | IPsec tunnels | Tunnel inventory and crypto counters |
 | IPsec Details | Phase 1, IKE, tunnel state and distinct Phase 2 names for the selected tunnel, subject to scope and name checks |
 
+## Dial-up IPsec
+
+A Phase 1 **profile** is the configured gateway. A **session** is one runtime connection to that profile. FortiOS can show the profile in the tunnel configuration and the session name in the monitor. A numeric suffix can be part of a configured name, so FG-Magic uses the monitor’s explicit `parent` field and preserves `name` verbatim.
+
+- Each session has its own row. Filter by profile, session name, member or peer ID, remote address, port or Phase 2 name. The monitor may omit some fields.
+- The gateway and port are the endpoint visible to the responding FortiGate. Several clients behind NAT can share an address. The public endpoint cannot reveal how many NAT devices are in the path.
+- **Details** separates profile configuration from session status and links to each log filter. A reported shared profile is labelled **Profile only**. Shared profiles and unresolved dial-up identities are read-only.
+- A reset targets the selected session. The tool compares the current peer, gateway, port, index, tunnel identity and selector before writes. A changed identity stops the operation. It never substitutes the parent as a fallback.
+
+![Two simulated dial-up sessions sharing one external address and a read-only profile](docs/images/dial-up.png)
+
 ## IPsec resets
 
 Open **IPsec tunnels → Details**. Reading a tunnel never changes it. A live operation requires a separate confirmation with the device, VDOM and target. **Cancel** has initial focus. A reset may interrupt traffic. Keep the tab open until the outcome appears.
